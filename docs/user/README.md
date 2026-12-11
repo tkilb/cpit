@@ -1,0 +1,82 @@
+# CPit User Guide
+
+> **Status**: Drafted ahead of Phase 1 implementation; will be expanded as each phase lands.
+
+## Configuration Layout (`~/.config/cpit/`)
+
+CPit uses Lua 5.4 for device and profile configuration:
+
+```text
+~/.config/cpit/
+├── devices/
+│   ├── g920.lua          # Device id defaults to "g920"
+│   └── vkb_stick.lua     # Device id defaults to "vkb_stick"
+└── profiles/
+    └── mw5.lua           # Profile matched by name or steam_app_id
+```
+
+### Example Device Config (`devices/g920.lua`)
+```lua
+return {
+  -- Optional: id = "g920" (defaults to filename stem)
+  match = { vendor = 0x046d, product = 0xc262 },
+  grab = true, -- default true; set false to listen passively without blocking desktop input
+  axes = {
+    ABS_Y  = { invert = true }, -- e.g. hardware-inverted pedal
+    ABS_Z  = { invert = true },
+    ABS_RZ = { invert = true },
+  },
+  aliases = {
+    gas    = "ABS_Y",
+    brake  = "ABS_Z",
+    clutch = "ABS_RZ",
+  },
+}
+```
+
+### Example Profile Config (`profiles/mw5.lua`)
+```lua
+return {
+  steam_app_id = 784080, -- or a list: { 784080, 123456 }
+  virtual_devices = {
+    joystick = true,
+    gamepad  = false, -- hidden from the game to avoid XInput conflicts
+    keyboard = true,
+    mouse    = false,
+  },
+  mappings = {
+    g920 = {
+      gas   = pedal_to_numpad({ bands = { ... } }),
+      brake = axis_to_btn({ threshold = 0.5, out = key("KEY_SPACE") }),
+    },
+    vkb_stick = {
+      ABS_X       = axis_to_axis({ out = joy_axis("ABS_X"), deadzone = 0.05, outer_deadzone = 0.95, curve = 2.0 }),
+      BTN_TRIGGER = toggle({ name = "fire_lock", out = joy_btn(1) }),
+    },
+  },
+}
+```
+
+## Steam Launch Options
+
+In Steam → Game Properties → Launch Options:
+```text
+cpit launch -- %command%
+```
+For games with an intermediate launcher that exits before the game itself:
+```text
+cpit launch --no-revert -- %command%
+```
+
+## CLI Quick Reference
+
+| Command | Description |
+| :--- | :--- |
+| `cpit daemon` | Start the single-instance CPit daemon |
+| `cpit launch [--no-revert] -- %command%` | Auto-start daemon if needed, load matching Steam App ID profile, run game, revert to `idle` on exit |
+| `cpit profile <name>` | Switch active profile manually (use `idle` to release everything) |
+| `cpit reload` | Manually hot-reload the active profile (also triggered automatically on file save) |
+| `cpit release [device]` | Release `EVIOCGRAB` on all or one physical device mid-game while keeping Virtual Devices alive |
+| `cpit grab [device]` | Re-acquire `EVIOCGRAB` and resume routing inputs |
+| `cpit status` | Show active profile, virtual devices, and physical device grab states |
+| `cpit stop` | Cleanly shut down the daemon |
