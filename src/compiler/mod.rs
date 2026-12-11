@@ -1,0 +1,885 @@
+//! Cold-path compiler turning typed IR (`ProfileConfigIr` + `DeviceConfigIr`)
+//! into a flat, zero-allocation, O(1)-indexed `CompiledProfile`.
+
+use core::fmt;
+use std::collections::BTreeMap;
+
+use crate::config::ir::{DeviceConfigIr, ProfileConfigIr, TranslatorSpec};
+use crate::event_codes::{ABS_COUNT, EV_ABS, EV_KEY, EV_REL, KEY_COUNT, REL_COUNT};
+use crate::translators::axis::{
+    AxisToAxis, AxisToBtn, AxisToRel, BandMode, PedalToBtn, PedalToNumpad, MAX_PEDAL_BANDS,
+};
+use crate::translators::button::{BtnToAxis, BtnToBtn, BtnToRel};
+use crate::translators::curve::{CompiledCurve, CurveError};
+use crate::translators::group::{Chord, LayerSwitch, Thumbstick, MAX_CHORD_INPUTS};
+use crate::translators::stateful::{Multi, Pulse, Toggle, MAX_MULTI_TARGETS};
+use crate::translators::Translator;
+use crate::types::{
+    AxisCalibration, InputEvent, OutBuf, StateObserver, TimestampNs, VirtualDevicesConfig,
+    DEFAULT_AXIS_MAX, DEFAULT_AXIS_MIN,
+};
+
+/// Maximum number of layers per profile (`0` = base, `1..16` = modifier layers).
+pub const MAX_LAYERS: usize = 16;
+
+/// Maximum number of physical devices referenced by a single profile.
+pub const MAX_PROFILE_DEVICES: usize = 64;
+
+/// Compilation errors produced on the cold path.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CompileError {
+    UnknownDevice(String),
+    TooManyDevices {
+        max: usize,
+    },
+    InvalidLayerId(u8),
+    InvalidLayerSwitchTarget(u8),
+    UnsupportedEventType(u16),
+    EventCodeOutOfRange {
+        ev_type: u16,
+        code: u16,
+    },
+    InvalidInputCount {
+        translator: &'static str,
+        expected: &'static str,
+        got: usize,
+    },
+    TooManyMultiTargets {
+        max: usize,
+        got: usize,
+    },
+    TooManyPedalBands {
+        max: usize,
+        got: usize,
+    },
+    EmptyPedalBands,
+    InvalidDeadzone,
+    Curve(CurveError),
+    TooManyTranslators,
+}
+
+impl fmt::Display for CompileError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownDevice(id) => write!(f, "unknown device id '{id}'"),
+            Self::TooManyDevices { max } => write!(f, "profile references more than {max} devices"),
+            Self::InvalidLayerId(id) => {
+                write!(f, "layer_id {id} exceeds maximum ({})", MAX_LAYERS - 1)
+            }
+            Self::InvalidLayerSwitchTarget(id) => {
+                write!(
+                    f,
+                    "layer_switch target must be in 1..{MAX_LAYERS}, got {id}"
+                )
+            }
+            Self::UnsupportedEventType(t) => write!(f, "unsupported input event type 0x{t:02x}"),
+            Self::EventCodeOutOfRange { ev_type, code } => {
+                write!(
+                    f,
+                    "event code {code} out of range for event type 0x{ev_type:02x}"
+                )
+            }
+            Self::InvalidInputCount {
+                translator,
+                expected,
+                got,
+            } => write!(f, "{translator} requires {expected} input(s), got {got}"),
+            Self::TooManyMultiTargets { max, got } => {
+                write!(
+                    f,
+                    "multi translator supports at most {max} targets, got {got}"
+                )
+            }
+            Self::TooManyPedalBands { max, got } => {
+                write!(f, "pedal_to_numpad supports at most {max} bands, got {got}")
+            }
+            Self::EmptyPedalBands => write!(f, "pedal_to_numpad requires at least 1 band"),
+            Self::InvalidDeadzone => {
+                write!(
+                    f,
+                    "deadzone must be finite with 0.0 <= inner < outer <= 1.0"
+                )
+            }
+            Self::Curve(err) => write!(f, "invalid response curve: {err}"),
+            Self::TooManyTranslators => write!(f, "profile exceeds maximum translator count"),
+        }
+    }
+}
+
+impl std::error::Error for CompileError {}
+
+impl From<CurveError> for CompileError {
+    fn from(value: CurveError) -> Self {
+        Self::Curve(value)
+    }
+}
+
+/// Contiguous range inside `CompiledProfile::bindings`.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+struct DispatchRange {
+    start: u32,
+    len: u16,
+}
+
+/// A single compiled binding linking an input event to a translator and slot.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+struct BindingRef {
+    layer_id: u8,
+    translator_idx: u16,
+    slot: u8,
+}
+
+/// Metadata kept per translator for O(N_translators) layer/device resets without allocations.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+struct TranslatorMeta {
+    layer_id: u8,
+    device_mask: u64,
+    is_key_driven: bool,
+}
+
+/// Compiled per-device dispatch tables and axis calibration.
+#[derive(Clone, Debug)]
+pub struct CompiledDevice {
+    pub id: String,
+    pub grab: bool,
+    pub ff_target: bool,
+    axis_calibration: Box<[AxisCalibration; ABS_COUNT]>,
+    axis_has_explicit_min: Box<[bool; ABS_COUNT]>,
+    axis_has_explicit_max: Box<[bool; ABS_COUNT]>,
+    key_slots: Box<[DispatchRange; KEY_COUNT]>,
+    rel_slots: Box<[DispatchRange; REL_COUNT]>,
+    abs_slots: Box<[DispatchRange; ABS_COUNT]>,
+}
+
+impl CompiledDevice {
+    /// Updates runtime kernel `absinfo` min/max for an axis unless explicitly
+    /// overridden in the device config.
+    pub fn apply_runtime_absinfo(&mut self, code: u16, min: i32, max: i32) {
+        let idx = code as usize;
+        if idx >= ABS_COUNT {
+            return;
+        }
+        if !self.axis_has_explicit_min[idx] {
+            self.axis_calibration[idx].min = min;
+        }
+        if !self.axis_has_explicit_max[idx] {
+            self.axis_calibration[idx].max = max;
+        }
+    }
+
+    #[inline]
+    pub fn axis_calibration(&self, code: u16) -> Option<AxisCalibration> {
+        self.axis_calibration.get(code as usize).copied()
+    }
+}
+
+/// Flat, zero-allocation hot-path runtime representation of a profile.
+#[derive(Clone, Debug)]
+pub struct CompiledProfile {
+    pub name: String,
+    pub virtual_devices: VirtualDevicesConfig,
+    devices: Vec<CompiledDevice>,
+    bindings: Vec<BindingRef>,
+    translators: Vec<Translator>,
+    translator_meta: Vec<TranslatorMeta>,
+    timer_translators: Vec<u16>,
+    /// Bitmask of currently active layers. Bit 0 (base layer) is always set.
+    active_layers_mask: u16,
+}
+
+impl CompiledProfile {
+    /// Returns an empty `idle` profile with no devices, no virtual devices, and no mappings.
+    pub fn idle() -> Self {
+        Self {
+            name: "idle".to_string(),
+            virtual_devices: VirtualDevicesConfig::default(),
+            devices: Vec::new(),
+            bindings: Vec::new(),
+            translators: Vec::new(),
+            translator_meta: Vec::new(),
+            timer_translators: Vec::new(),
+            active_layers_mask: 1,
+        }
+    }
+
+    #[inline]
+    pub fn devices(&self) -> &[CompiledDevice] {
+        &self.devices
+    }
+
+    #[inline]
+    pub fn devices_mut(&mut self) -> &mut [CompiledDevice] {
+        &mut self.devices
+    }
+
+    #[inline]
+    pub fn device_index(&self, device_id: &str) -> Option<usize> {
+        self.devices.iter().position(|d| d.id == device_id)
+    }
+
+    #[inline]
+    pub fn active_layers_mask(&self) -> u16 {
+        self.active_layers_mask
+    }
+
+    /// Hot-path event handler: zero heap allocations, zero locks, O(1) lookup.
+    #[inline]
+    pub fn handle_event(
+        &mut self,
+        device_idx: usize,
+        ev: InputEvent,
+        now_ns: TimestampNs,
+        out: &mut OutBuf,
+        observer: &mut dyn StateObserver,
+    ) {
+        let Some(dev) = self.devices.get(device_idx) else {
+            return;
+        };
+
+        let (range, norm_axis) = match ev.ev_type {
+            EV_KEY => {
+                let idx = ev.code as usize;
+                if idx >= KEY_COUNT {
+                    return;
+                }
+                (dev.key_slots[idx], 0.0f32)
+            }
+            EV_ABS => {
+                let idx = ev.code as usize;
+                if idx >= ABS_COUNT {
+                    return;
+                }
+                let norm = dev.axis_calibration[idx].normalize(ev.value);
+                (dev.abs_slots[idx], norm)
+            }
+            EV_REL => {
+                let idx = ev.code as usize;
+                if idx >= REL_COUNT {
+                    return;
+                }
+                (dev.rel_slots[idx], 0.0f32)
+            }
+            _ => return,
+        };
+
+        if range.len == 0 {
+            return;
+        }
+
+        let start = range.start as usize;
+        let end = start + (range.len as usize);
+
+        // Determine the highest currently active layer that has a binding for this event.
+        let mut selected_layer: Option<u8> = None;
+        for b in &self.bindings[start..end] {
+            let bit = 1u16 << b.layer_id;
+            if (self.active_layers_mask & bit) != 0 {
+                match selected_layer {
+                    None => selected_layer = Some(b.layer_id),
+                    Some(cur) if b.layer_id > cur => selected_layer = Some(b.layer_id),
+                    _ => {}
+                }
+            }
+        }
+
+        let Some(target_layer) = selected_layer else {
+            return;
+        };
+
+        // Track up to 4 layer transitions in stack memory (zero allocations).
+        let mut layer_changes = [(0u8, false); 4];
+        let mut layer_change_count = 0usize;
+
+        let pressed = ev.value != 0;
+        for i in start..end {
+            let b = self.bindings[i];
+            if b.layer_id != target_layer {
+                continue;
+            }
+            let t = &mut self.translators[b.translator_idx as usize];
+            match ev.ev_type {
+                EV_KEY => {
+                    if let Some(change) = t.handle_button(b.slot, pressed, now_ns, out, observer) {
+                        if layer_change_count < layer_changes.len() {
+                            layer_changes[layer_change_count] = change;
+                            layer_change_count += 1;
+                        }
+                    }
+                }
+                EV_ABS => {
+                    t.handle_axis(b.slot, norm_axis, now_ns, out);
+                }
+                _ => {}
+            }
+        }
+
+        for &(layer_id, active) in &layer_changes[..layer_change_count] {
+            self.apply_layer_transition(layer_id, active, out, observer);
+        }
+    }
+
+    fn apply_layer_transition(
+        &mut self,
+        layer_id: u8,
+        active: bool,
+        out: &mut OutBuf,
+        observer: &mut dyn StateObserver,
+    ) {
+        if layer_id == 0 || (layer_id as usize) >= MAX_LAYERS {
+            return;
+        }
+        let bit = 1u16 << layer_id;
+        if active {
+            self.active_layers_mask |= bit;
+            // Release any lower-layer key-driven translators so holding a button
+            // across a layer switch can never leave a stuck key.
+            for (idx, meta) in self.translator_meta.iter().enumerate() {
+                if meta.layer_id < layer_id && meta.is_key_driven {
+                    // Do not reset LayerSwitch itself.
+                    if !matches!(self.translators[idx], Translator::LayerSwitch(_)) {
+                        self.translators[idx].reset(out, observer);
+                    }
+                }
+            }
+        } else {
+            self.active_layers_mask &= !bit;
+            self.reset_layer(layer_id, out, observer);
+        }
+    }
+
+    /// Resets all translators belonging to `layer_id`.
+    pub fn reset_layer(
+        &mut self,
+        layer_id: u8,
+        out: &mut OutBuf,
+        observer: &mut dyn StateObserver,
+    ) {
+        for (idx, meta) in self.translator_meta.iter().enumerate() {
+            if meta.layer_id == layer_id {
+                self.translators[idx].reset(out, observer);
+            }
+        }
+    }
+
+    /// Advances all timer-driven translators (`Pulse`, `AxisToRel`, `BtnToRel`, `PedalToNumpad`).
+    #[inline]
+    pub fn handle_tick(&mut self, now_ns: TimestampNs, out: &mut OutBuf) {
+        for &idx in &self.timer_translators {
+            self.translators[idx as usize].on_tick(now_ns, out);
+        }
+    }
+
+    /// Returns the earliest pending timer deadline across all active translators.
+    #[inline]
+    pub fn next_deadline(&self) -> Option<TimestampNs> {
+        let mut earliest: Option<TimestampNs> = None;
+        for &idx in &self.timer_translators {
+            if let Some(d) = self.translators[idx as usize].next_deadline() {
+                earliest = Some(match earliest {
+                    None => d,
+                    Some(cur) => cur.min(d),
+                });
+            }
+        }
+        earliest
+    }
+
+    /// Clears all held virtual outputs across every translator in the profile.
+    ///
+    /// Called before every profile switch, hot-reload, or global `cpit release`.
+    pub fn reset_all(&mut self, out: &mut OutBuf, observer: &mut dyn StateObserver) {
+        self.active_layers_mask = 1;
+        for t in &mut self.translators {
+            t.reset(out, observer);
+        }
+    }
+
+    /// Clears all held virtual outputs produced by translators bound to `device_idx`.
+    ///
+    /// Called on `cpit release <device>` or physical device hotplug disconnect.
+    pub fn reset_device(
+        &mut self,
+        device_idx: usize,
+        out: &mut OutBuf,
+        observer: &mut dyn StateObserver,
+    ) {
+        if device_idx >= MAX_PROFILE_DEVICES {
+            return;
+        }
+        let bit = 1u64 << device_idx;
+        let mut deactivated_layers = [0u8; MAX_LAYERS];
+        let mut deactivated_count = 0usize;
+
+        for (idx, meta) in self.translator_meta.iter().enumerate() {
+            if (meta.device_mask & bit) != 0 {
+                if let Some(layer_id) = self.translators[idx].reset(out, observer) {
+                    if deactivated_count < MAX_LAYERS {
+                        deactivated_layers[deactivated_count] = layer_id;
+                        deactivated_count += 1;
+                    }
+                }
+            }
+        }
+
+        for &layer_id in &deactivated_layers[..deactivated_count] {
+            self.active_layers_mask &= !(1u16 << layer_id);
+            self.reset_layer(layer_id, out, observer);
+        }
+    }
+}
+
+/// Compiles a `ProfileConfigIr` and slice of `DeviceConfigIr` into a flat `CompiledProfile`.
+pub fn compile(
+    profile: &ProfileConfigIr,
+    device_configs: &[DeviceConfigIr],
+) -> Result<CompiledProfile, CompileError> {
+    let device_lookup: BTreeMap<&str, &DeviceConfigIr> =
+        device_configs.iter().map(|d| (d.id.as_str(), d)).collect();
+
+    // Collect referenced devices in deterministic order.
+    let mut device_id_to_idx: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut compiled_devices: Vec<CompiledDevice> = Vec::new();
+
+    for mapping in &profile.mappings {
+        for input in &mapping.inputs {
+            if !device_id_to_idx.contains_key(input.device_id.as_str()) {
+                let dev_cfg = device_lookup
+                    .get(input.device_id.as_str())
+                    .copied()
+                    .ok_or_else(|| CompileError::UnknownDevice(input.device_id.clone()))?;
+                if compiled_devices.len() >= MAX_PROFILE_DEVICES {
+                    return Err(CompileError::TooManyDevices {
+                        max: MAX_PROFILE_DEVICES,
+                    });
+                }
+                let idx = compiled_devices.len();
+                device_id_to_idx.insert(dev_cfg.id.as_str(), idx);
+                compiled_devices.push(build_compiled_device(dev_cfg, profile));
+            }
+        }
+    }
+
+    let mut translators: Vec<Translator> = Vec::new();
+    let mut translator_meta: Vec<TranslatorMeta> = Vec::new();
+    let mut timer_translators: Vec<u16> = Vec::new();
+
+    // Temporary buckets per (device_idx, ev_type, code) -> Vec<BindingRef>.
+    let mut buckets: BTreeMap<(usize, u16, u16), Vec<BindingRef>> = BTreeMap::new();
+
+    for mapping in &profile.mappings {
+        if (mapping.layer_id as usize) >= MAX_LAYERS {
+            return Err(CompileError::InvalidLayerId(mapping.layer_id));
+        }
+
+        let (translator, is_timer, is_key_driven) = compile_translator(mapping)?;
+
+        let translator_idx =
+            u16::try_from(translators.len()).map_err(|_| CompileError::TooManyTranslators)?;
+
+        let mut device_mask = 0u64;
+        for (slot_idx, input) in mapping.inputs.iter().enumerate() {
+            validate_event_code(input.ev_type, input.code)?;
+            let dev_idx = device_id_to_idx[input.device_id.as_str()];
+            device_mask |= 1u64 << dev_idx;
+
+            buckets
+                .entry((dev_idx, input.ev_type, input.code))
+                .or_default()
+                .push(BindingRef {
+                    layer_id: mapping.layer_id,
+                    translator_idx,
+                    slot: slot_idx as u8,
+                });
+        }
+
+        translators.push(translator);
+        translator_meta.push(TranslatorMeta {
+            layer_id: mapping.layer_id,
+            device_mask,
+            is_key_driven,
+        });
+        if is_timer {
+            timer_translators.push(translator_idx);
+        }
+    }
+
+    // Flatten buckets into a single dense `bindings` Vec and populate O(1) slot ranges.
+    let mut bindings: Vec<BindingRef> = Vec::new();
+    for ((dev_idx, ev_type, code), refs) in buckets {
+        let start = bindings.len() as u32;
+        let len = refs.len() as u16;
+        bindings.extend(refs);
+        let range = DispatchRange { start, len };
+        let dev = &mut compiled_devices[dev_idx];
+        match ev_type {
+            EV_KEY => dev.key_slots[code as usize] = range,
+            EV_REL => dev.rel_slots[code as usize] = range,
+            EV_ABS => dev.abs_slots[code as usize] = range,
+            _ => unreachable!("validated above"),
+        }
+    }
+
+    Ok(CompiledProfile {
+        name: profile.name.clone(),
+        virtual_devices: profile.virtual_devices,
+        devices: compiled_devices,
+        bindings,
+        translators,
+        translator_meta,
+        timer_translators,
+        active_layers_mask: 1,
+    })
+}
+
+fn build_compiled_device(dev_cfg: &DeviceConfigIr, profile: &ProfileConfigIr) -> CompiledDevice {
+    let override_cfg = profile.device_overrides.get(&dev_cfg.id);
+    let grab = override_cfg.and_then(|o| o.grab).unwrap_or(dev_cfg.grab);
+    let ff_target = override_cfg
+        .and_then(|o| o.ff_target)
+        .unwrap_or(dev_cfg.ff_target);
+
+    let mut axis_calibration = Box::new([AxisCalibration::default(); ABS_COUNT]);
+    let mut axis_has_explicit_min = Box::new([false; ABS_COUNT]);
+    let mut axis_has_explicit_max = Box::new([false; ABS_COUNT]);
+
+    for (&code, cal_ir) in &dev_cfg.axes {
+        let idx = code as usize;
+        if idx < ABS_COUNT {
+            axis_calibration[idx] = AxisCalibration {
+                min: cal_ir.min.unwrap_or(DEFAULT_AXIS_MIN),
+                max: cal_ir.max.unwrap_or(DEFAULT_AXIS_MAX),
+                invert: cal_ir.invert,
+            };
+            axis_has_explicit_min[idx] = cal_ir.min.is_some();
+            axis_has_explicit_max[idx] = cal_ir.max.is_some();
+        }
+    }
+
+    CompiledDevice {
+        id: dev_cfg.id.clone(),
+        grab,
+        ff_target,
+        axis_calibration,
+        axis_has_explicit_min,
+        axis_has_explicit_max,
+        key_slots: Box::new([DispatchRange::default(); KEY_COUNT]),
+        rel_slots: Box::new([DispatchRange::default(); REL_COUNT]),
+        abs_slots: Box::new([DispatchRange::default(); ABS_COUNT]),
+    }
+}
+
+fn validate_event_code(ev_type: u16, code: u16) -> Result<(), CompileError> {
+    let limit = match ev_type {
+        EV_KEY => KEY_COUNT,
+        EV_REL => REL_COUNT,
+        EV_ABS => ABS_COUNT,
+        other => return Err(CompileError::UnsupportedEventType(other)),
+    };
+    if (code as usize) >= limit {
+        return Err(CompileError::EventCodeOutOfRange { ev_type, code });
+    }
+    Ok(())
+}
+
+fn validate_deadzone(inner: f32, outer: f32) -> Result<(), CompileError> {
+    if !inner.is_finite() || !outer.is_finite() || inner < 0.0 || outer > 1.0 || inner >= outer {
+        return Err(CompileError::InvalidDeadzone);
+    }
+    Ok(())
+}
+
+fn compile_translator(
+    mapping: &crate::config::ir::MappingIr,
+) -> Result<(Translator, bool, bool), CompileError> {
+    let n = mapping.inputs.len();
+    match &mapping.spec {
+        TranslatorSpec::BtnToBtn { out } => {
+            if n != 1 {
+                return Err(CompileError::InvalidInputCount {
+                    translator: "btn_to_btn",
+                    expected: "1",
+                    got: n,
+                });
+            }
+            Ok((Translator::BtnToBtn(BtnToBtn::new(*out)), false, true))
+        }
+        TranslatorSpec::BtnToAxis {
+            out,
+            pressed_value,
+            released_value,
+        } => {
+            if n != 1 {
+                return Err(CompileError::InvalidInputCount {
+                    translator: "btn_to_axis",
+                    expected: "1",
+                    got: n,
+                });
+            }
+            Ok((
+                Translator::BtnToAxis(BtnToAxis::new(*out, *pressed_value, *released_value)),
+                false,
+                true,
+            ))
+        }
+        TranslatorSpec::BtnToRel {
+            out,
+            step,
+            repeat_interval_ns,
+        } => {
+            if n != 1 {
+                return Err(CompileError::InvalidInputCount {
+                    translator: "btn_to_rel",
+                    expected: "1",
+                    got: n,
+                });
+            }
+            let is_timer = repeat_interval_ns.is_some_and(|iv| iv > 0);
+            Ok((
+                Translator::BtnToRel(BtnToRel::new(*out, *step, *repeat_interval_ns)),
+                is_timer,
+                true,
+            ))
+        }
+        TranslatorSpec::AxisToAxis {
+            out,
+            invert,
+            deadzone,
+            outer_deadzone,
+            sensitivity,
+            curve,
+            out_min,
+            out_max,
+        } => {
+            if n != 1 {
+                return Err(CompileError::InvalidInputCount {
+                    translator: "axis_to_axis",
+                    expected: "1",
+                    got: n,
+                });
+            }
+            validate_deadzone(*deadzone, *outer_deadzone)?;
+            let compiled_curve = CompiledCurve::compile(curve)?;
+            Ok((
+                Translator::AxisToAxis(AxisToAxis::new(
+                    *out,
+                    *invert,
+                    *deadzone,
+                    *outer_deadzone,
+                    *sensitivity,
+                    compiled_curve,
+                    *out_min,
+                    *out_max,
+                )),
+                false,
+                false,
+            ))
+        }
+        TranslatorSpec::AxisToBtn {
+            out,
+            threshold,
+            invert,
+            direction,
+        } => {
+            if n != 1 {
+                return Err(CompileError::InvalidInputCount {
+                    translator: "axis_to_btn",
+                    expected: "1",
+                    got: n,
+                });
+            }
+            Ok((
+                Translator::AxisToBtn(AxisToBtn::new(*out, *threshold, *invert, *direction)),
+                false,
+                false,
+            ))
+        }
+        TranslatorSpec::AxisToRel {
+            out,
+            invert,
+            deadzone,
+            outer_deadzone,
+            sensitivity,
+            curve,
+            tick_interval_ns,
+        } => {
+            if n != 1 {
+                return Err(CompileError::InvalidInputCount {
+                    translator: "axis_to_rel",
+                    expected: "1",
+                    got: n,
+                });
+            }
+            validate_deadzone(*deadzone, *outer_deadzone)?;
+            let compiled_curve = CompiledCurve::compile(curve)?;
+            Ok((
+                Translator::AxisToRel(AxisToRel::new(
+                    *out,
+                    *invert,
+                    *deadzone,
+                    *outer_deadzone,
+                    *sensitivity,
+                    compiled_curve,
+                    *tick_interval_ns,
+                )),
+                true,
+                false,
+            ))
+        }
+        TranslatorSpec::PedalToBtn {
+            out,
+            threshold,
+            invert,
+        } => {
+            if n != 1 {
+                return Err(CompileError::InvalidInputCount {
+                    translator: "pedal_to_btn",
+                    expected: "1",
+                    got: n,
+                });
+            }
+            Ok((
+                Translator::PedalToBtn(PedalToBtn::new(*out, *threshold, *invert)),
+                false,
+                false,
+            ))
+        }
+        TranslatorSpec::PedalToNumpad {
+            bands,
+            invert,
+            hysteresis,
+            mode,
+        } => {
+            if n != 1 {
+                return Err(CompileError::InvalidInputCount {
+                    translator: "pedal_to_numpad",
+                    expected: "1",
+                    got: n,
+                });
+            }
+            if bands.is_empty() {
+                return Err(CompileError::EmptyPedalBands);
+            }
+            if bands.len() > MAX_PEDAL_BANDS {
+                return Err(CompileError::TooManyPedalBands {
+                    max: MAX_PEDAL_BANDS,
+                    got: bands.len(),
+                });
+            }
+            let is_timer = matches!(mode, BandMode::Pulse { .. });
+            Ok((
+                Translator::PedalToNumpad(PedalToNumpad::new(bands, *invert, *hysteresis, *mode)),
+                is_timer,
+                false,
+            ))
+        }
+        TranslatorSpec::Toggle { out, name } => {
+            if n != 1 {
+                return Err(CompileError::InvalidInputCount {
+                    translator: "toggle",
+                    expected: "1",
+                    got: n,
+                });
+            }
+            Ok((
+                Translator::Toggle(Toggle::new(*out, name.clone())),
+                false,
+                true,
+            ))
+        }
+        TranslatorSpec::Pulse { out, duration_ns } => {
+            if n != 1 {
+                return Err(CompileError::InvalidInputCount {
+                    translator: "pulse",
+                    expected: "1",
+                    got: n,
+                });
+            }
+            Ok((
+                Translator::Pulse(Pulse::new(*out, *duration_ns)),
+                true,
+                true,
+            ))
+        }
+        TranslatorSpec::Multi { targets } => {
+            if n != 1 {
+                return Err(CompileError::InvalidInputCount {
+                    translator: "multi",
+                    expected: "1",
+                    got: n,
+                });
+            }
+            if targets.len() > MAX_MULTI_TARGETS {
+                return Err(CompileError::TooManyMultiTargets {
+                    max: MAX_MULTI_TARGETS,
+                    got: targets.len(),
+                });
+            }
+            Ok((Translator::Multi(Multi::new(targets)), false, true))
+        }
+        TranslatorSpec::Chord { out } => {
+            if n < 2 || n > (MAX_CHORD_INPUTS as usize) {
+                return Err(CompileError::InvalidInputCount {
+                    translator: "chord",
+                    expected: "2..=8",
+                    got: n,
+                });
+            }
+            Ok((Translator::Chord(Chord::new(*out, n as u8)), false, true))
+        }
+        TranslatorSpec::Thumbstick {
+            out_x,
+            out_y,
+            invert_x,
+            invert_y,
+            deadzone,
+            outer_deadzone,
+            sensitivity,
+            curve,
+            out_min,
+            out_max,
+        } => {
+            if n != 2 {
+                return Err(CompileError::InvalidInputCount {
+                    translator: "thumbstick",
+                    expected: "2",
+                    got: n,
+                });
+            }
+            validate_deadzone(*deadzone, *outer_deadzone)?;
+            let compiled_curve = CompiledCurve::compile(curve)?;
+            Ok((
+                Translator::Thumbstick(Thumbstick::new(
+                    *out_x,
+                    *out_y,
+                    *invert_x,
+                    *invert_y,
+                    *deadzone,
+                    *outer_deadzone,
+                    *sensitivity,
+                    compiled_curve,
+                    *out_min,
+                    *out_max,
+                )),
+                false,
+                false,
+            ))
+        }
+        TranslatorSpec::LayerSwitch { layer_id, name } => {
+            if n != 1 {
+                return Err(CompileError::InvalidInputCount {
+                    translator: "layer_switch",
+                    expected: "1",
+                    got: n,
+                });
+            }
+            if *layer_id == 0 || (*layer_id as usize) >= MAX_LAYERS {
+                return Err(CompileError::InvalidLayerSwitchTarget(*layer_id));
+            }
+            Ok((
+                Translator::LayerSwitch(LayerSwitch::new(*layer_id, name.clone())),
+                false,
+                true,
+            ))
+        }
+    }
+}

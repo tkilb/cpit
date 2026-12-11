@@ -1,13 +1,13 @@
 # CPit Agent State
 
 ## Current Status
-- **Phase**: Phase 0 — Requirements & Planning Complete (ready to begin Phase 1)
+- **Phase**: Phase 1 — Core Types, Translators & Flat Compiler Complete (ready to begin Phase 2)
 - **Active Blockers**: None
-- **Next Step**: Initialize Rust crate (`Cargo.toml`) and begin Phase 1 (core types, translators, response curves, and flat profile compiler + unit tests).
+- **Next Step**: Begin Phase 2 — add `mlua` (Lua 5.4) configuration loader (`src/config/lua.rs`), DSL helpers, XDG discovery (`src/config/mod.rs`), strict validation (`src/config/validate.rs`), and config unit tests.
 
 ## Phase Checklist
 - [x] **Phase 0**: Requirements (`reqs.md`), architecture plan (`plan.md`), repo-native agent kit (`AGENTS.md`, `.planning/STATE.md`, `scripts/verify.sh`), and initial `docs/tech/` + `docs/user/`.
-- [ ] **Phase 1**: Core types, all v1 translators + response curves, flat `CompiledProfile` compiler, and unit tests.
+- [x] **Phase 1**: Core types, all v1 translators + response curves, flat `CompiledProfile` compiler, and unit tests.
 - [ ] **Phase 2**: `mlua` configuration loader, DSL helpers, validation, and config tests.
 - [ ] **Phase 3**: Linux I/O layer (`evdev`, `uinput`, `udev`, `timerfd`, `inotify`, `flock` + Unix socket IPC) behind testable traits.
 - [ ] **Phase 4**: Single-threaded `epoll` daemon loop, V-Device diffing, `release`/`grab`, fail-safe hot-reload, and fake-I/O integration tests.
@@ -23,3 +23,8 @@
 - **Lifecycle**: Persistent single-instance daemon (`$XDG_RUNTIME_DIR/cpit.sock` + `flock`), auto-started on demand by `cpit launch` (optional `systemd --user`), reverts to empty `idle` on game exit (`--no-revert` escape hatch); mid-game `cpit release/grab [device]` keeps V-Devices alive.
 - **Hot-Reload**: `inotify` inside `epoll` loop (debounced, fail-safe) + manual `cpit reload`.
 - **v2 Hooks**: Force feedback/haptics (`ff_target`, `O_RDWR`, off-hot-path worker design) and state telemetry (`StateObserver`, named toggles/layers, `$XDG_RUNTIME_DIR/cpit/state.json`, `cpit watch --json`).
+- **Phase 1 Implementation Notes**:
+  - Pure-Rust core with `unsafe_code = "forbid"` and zero external dependencies in Phase 1.
+  - Axis normalization maps raw `evdev` values into `[-1.0, 1.0]` (and `[0.0, 1.0]` for unipolar pedals) so device-level and translator-level `invert = true` compose cleanly via sign flip.
+  - `CompiledCurve` precompiles exponent and piecewise curves into 129-sample symmetric or 257-sample asymmetric LUTs (cubic uses inline polynomial); `PedalToNumpad` boxes its band slice at compile time to keep `enum Translator` compact (~72 bytes) for L1 cache locality.
+  - `CompiledProfile` supports up to 16 layers (`u16` bitmask), resets shadowed key-driven bindings on layer enter and resets all layer translators on layer exit, and tracks timer-capable translators in a dedicated index list for fast `handle_tick()` / `next_deadline()`.

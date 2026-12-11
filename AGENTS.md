@@ -15,6 +15,7 @@ This file defines the non-negotiable architectural invariants, coding standards,
 3. **Keep docs in sync**: Whenever a phase changes architecture, IPC, CLI flags, Lua DSL, or translators, update the relevant files in `docs/tech/` and `docs/user/`.
 4. **Verify before finishing**: Run `./scripts/verify.sh` and ensure all checks and tests pass with zero warnings.
 5. **End of session**: Update `.planning/STATE.md` with what was completed, any new decisions/trade-offs, and the exact next step.
+6. **Commit after each feature/phase**: Once verified, commit each completed feature or phase as its own Conventional Commit. Any subsequent QA corrections must be committed as a separate `fix:` commit rather than amended into the feature commit.
 
 ## Non-Negotiable Architecture & Performance Invariants
 Performance ALWAYS comes first on the hot path, while keeping module boundaries clean and auditable:
@@ -34,4 +35,5 @@ Performance ALWAYS comes first on the hot path, while keeping module boundaries 
 
 ## Commit & Shell Conventions
 - Use Conventional Commits (`feat:`, `fix:`, `chore:`, `docs:`, `refactor:`, `test:`).
+- Commit after each completed feature/phase; QA corrections must be recorded in a separate `fix:` commit.
 - Shell scripts must use `#!/usr/bin/env bash` and `set -euo pipefail`.

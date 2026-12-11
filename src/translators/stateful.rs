@@ -1,0 +1,178 @@
+//! Stateful and timing translators: `toggle`, `pulse`, `multi`.
+
+use crate::types::{
+    OutBuf, OutputTarget, StateEvent, StateObserver, TimestampNs, VirtualDeviceKind,
+};
+
+/// Maximum number of outputs for a `Multi` translator.
+pub const MAX_MULTI_TARGETS: usize = 8;
+
+/// Latching toggle button with optional `name` for v2 telemetry.
+///
+/// Flips latched state on rising edge (`false -> true`).
+#[derive(Clone, Debug)]
+pub struct Toggle {
+    pub out: OutputTarget,
+    pub name: Option<String>,
+    latched: bool,
+    last_in: bool,
+}
+
+impl Toggle {
+    pub fn new(out: OutputTarget, name: Option<String>) -> Self {
+        Self {
+            out,
+            name,
+            latched: false,
+            last_in: false,
+        }
+    }
+
+    #[inline]
+    pub fn handle_button(
+        &mut self,
+        pressed: bool,
+        out: &mut OutBuf,
+        observer: &mut dyn StateObserver,
+    ) {
+        let rising = pressed && !self.last_in;
+        self.last_in = pressed;
+        if rising {
+            self.latched = !self.latched;
+            out.push(self.out.event(i32::from(self.latched)));
+            if let Some(name) = self.name.as_deref() {
+                observer.on_state_event(StateEvent::ToggleChanged {
+                    name,
+                    active: self.latched,
+                });
+            }
+        }
+    }
+
+    #[inline]
+    pub fn reset(&mut self, out: &mut OutBuf, observer: &mut dyn StateObserver) {
+        self.last_in = false;
+        if self.latched {
+            self.latched = false;
+            out.push(self.out.event(0));
+            if let Some(name) = self.name.as_deref() {
+                observer.on_state_event(StateEvent::ToggleChanged {
+                    name,
+                    active: false,
+                });
+            }
+        }
+    }
+
+    #[inline]
+    pub const fn is_latched(&self) -> bool {
+        self.latched
+    }
+}
+
+/// Timed press/release burst driven by monotonic timestamps (`timerfd` on Linux).
+#[derive(Clone, Debug)]
+pub struct Pulse {
+    pub out: OutputTarget,
+    pub duration_ns: u64,
+    active: bool,
+    deadline_ns: Option<TimestampNs>,
+    last_in: bool,
+}
+
+impl Pulse {
+    pub const fn new(out: OutputTarget, duration_ns: u64) -> Self {
+        Self {
+            out,
+            duration_ns,
+            active: false,
+            deadline_ns: None,
+            last_in: false,
+        }
+    }
+
+    #[inline]
+    pub fn handle_button(&mut self, pressed: bool, now_ns: TimestampNs, out: &mut OutBuf) {
+        let rising = pressed && !self.last_in;
+        self.last_in = pressed;
+        if rising {
+            if !self.active {
+                self.active = true;
+                out.push(self.out.event(1));
+            }
+            self.deadline_ns = Some(now_ns.saturating_add(self.duration_ns));
+        }
+    }
+
+    #[inline]
+    pub fn on_tick(&mut self, now_ns: TimestampNs, out: &mut OutBuf) {
+        if let Some(deadline) = self.deadline_ns {
+            if now_ns >= deadline {
+                self.deadline_ns = None;
+                if self.active {
+                    self.active = false;
+                    out.push(self.out.event(0));
+                }
+            }
+        }
+    }
+
+    #[inline]
+    pub const fn next_deadline(&self) -> Option<TimestampNs> {
+        self.deadline_ns
+    }
+
+    #[inline]
+    pub fn reset(&mut self, out: &mut OutBuf) {
+        self.last_in = false;
+        self.deadline_ns = None;
+        if self.active {
+            self.active = false;
+            out.push(self.out.event(0));
+        }
+    }
+}
+
+/// Maps one physical button input to multiple simultaneous virtual outputs.
+#[derive(Clone, Debug)]
+pub struct Multi {
+    targets: [OutputTarget; MAX_MULTI_TARGETS],
+    count: u8,
+    active: bool,
+}
+
+impl Multi {
+    const EMPTY_TARGET: OutputTarget = OutputTarget::new(VirtualDeviceKind::VKeyboard, 0, 0);
+
+    pub fn new(targets: &[OutputTarget]) -> Self {
+        let mut arr = [Self::EMPTY_TARGET; MAX_MULTI_TARGETS];
+        let count = targets.len().min(MAX_MULTI_TARGETS);
+        arr[..count].copy_from_slice(&targets[..count]);
+        Self {
+            targets: arr,
+            count: count as u8,
+            active: false,
+        }
+    }
+
+    #[inline]
+    pub fn handle_button(&mut self, pressed: bool, out: &mut OutBuf) {
+        if pressed != self.active {
+            self.active = pressed;
+            let val = i32::from(pressed);
+            for target in &self.targets[..self.count as usize] {
+                out.push(target.event(val));
+            }
+        }
+    }
+
+    #[inline]
+    pub fn reset(&mut self, out: &mut OutBuf) {
+        if self.active {
+            self.active = false;
+            for target in &self.targets[..self.count as usize] {
+                out.push(target.event(0));
+            }
+        }
+    }
+}

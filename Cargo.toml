@@ -1,0 +1,11 @@
+[package]
+name = "cpit"
+version = "0.1.0"
+edition = "2021"
+description = "High-performance Linux input remapping daemon and Steam launcher"
+license = "MIT"
+
+[dependencies]
+
+[lints.rust]
+unsafe_code = "forbid"
