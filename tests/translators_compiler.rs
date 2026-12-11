@@ -1,5 +1,5 @@
-//! Comprehensive Phase 1 unit tests for core types, response curves, all v1
-//! translators, and the flat `CompiledProfile` compiler (100% hardware-free).
+//! Unit tests for core types, response curves, all v1 translators,
+//! and the flat `CompiledProfile` compiler (100% hardware-free).
 
 use cpit::compiler::{compile, CompileError, CompiledProfile};
 use cpit::config::ir::{

@@ -1,14 +1,14 @@
 # CPit Agent State
 
 ## Current Status
-- **Phase**: Phase 1 — Core Types, Translators & Flat Compiler Complete (ready to begin Phase 2)
+- **Phase**: Phase 2 — Lua Configuration Engine & Validation Complete (ready to begin Phase 3)
 - **Active Blockers**: None
-- **Next Step**: Begin Phase 2 — add `mlua` (Lua 5.4) configuration loader (`src/config/lua.rs`), DSL helpers, XDG discovery (`src/config/mod.rs`), strict validation (`src/config/validate.rs`), and config unit tests.
+- **Next Step**: Begin Phase 3 — Linux I/O layer (`evdev`, `uinput`, `udev`, `timerfd`, `inotify`, `flock` + Unix socket IPC) behind testable traits (`src/io/traits.rs`).
 
 ## Phase Checklist
 - [x] **Phase 0**: Requirements (`reqs.md`), architecture plan (`plan.md`), repo-native agent kit (`AGENTS.md`, `.planning/STATE.md`, `scripts/verify.sh`), and initial `docs/tech/` + `docs/user/`.
 - [x] **Phase 1**: Core types, all v1 translators + response curves, flat `CompiledProfile` compiler, and unit tests.
-- [ ] **Phase 2**: `mlua` configuration loader, DSL helpers, validation, and config tests.
+- [x] **Phase 2**: `mlua` configuration loader, DSL helpers, validation, and config tests.
 - [ ] **Phase 3**: Linux I/O layer (`evdev`, `uinput`, `udev`, `timerfd`, `inotify`, `flock` + Unix socket IPC) behind testable traits.
 - [ ] **Phase 4**: Single-threaded `epoll` daemon loop, V-Device diffing, `release`/`grab`, fail-safe hot-reload, and fake-I/O integration tests.
 - [ ] **Phase 5**: CLI (`daemon`, `launch`, `profile`, `reload`, `release`, `grab`, `status`, `stop`), Steam `AppId` resolution, optional `systemd` unit, and concurrency/race tests.
@@ -28,3 +28,6 @@
   - Axis normalization maps raw `evdev` values into `[-1.0, 1.0]` (and `[0.0, 1.0]` for unipolar pedals) so device-level and translator-level `invert = true` compose cleanly via sign flip.
   - `CompiledCurve` precompiles exponent and piecewise curves into 129-sample symmetric or 257-sample asymmetric LUTs (cubic uses inline polynomial); `PedalToNumpad` boxes its band slice at compile time to keep `enum Translator` compact (~72 bytes) for L1 cache locality.
   - `CompiledProfile` supports up to 16 layers (`u16` bitmask), resets shadowed key-driven bindings on layer enter and resets all layer translators on layer exit, and tracks timer-capable translators in a dedicated index list for fast `handle_tick()` / `next_deadline()`.
+- **Phase 2 Implementation Notes**:
+  - Uses `mlua` 0.10 with vendored Lua 5.4 in a restricted sandbox (`TABLE | STRING | MATH | UTF8` only; `io`/`os`/`package`/`debug` excluded).
+  - `ConfigSet::load_from_dir()` / `load_from_sources()` performs full validation including dry-run `compiler::compile()` for every profile, rejecting duplicate device IDs, duplicate Steam App IDs, reserved `"idle"` profile name, unknown devices/aliases/layers, invalid event codes, and conflicting curve options.

@@ -1,0 +1,367 @@
+//! Unit tests for the Lua 5.4 configuration engine, DSL helpers, XDG directory
+//! loading, strict validation, and Lua-to-CompiledProfile end-to-end execution.
+
+use std::fs;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use cpit::config::validate::ConfigError;
+use cpit::config::ConfigSet;
+use cpit::event_codes::*;
+use cpit::types::{InputEvent, NoopObserver, OutBuf, OutputEvent, VirtualDeviceKind};
+
+const G920_LUA: &str = r#"
+return {
+  match = { vendor = 0x046d, product = 0xc262 },
+  grab = true,
+  ff_target = true,
+  axes = {
+    ABS_Y  = { min = 0, max = 255, invert = true },
+    ABS_Z  = { min = 0, max = 255, invert = true },
+    ABS_RZ = { min = 0, max = 255, invert = true },
+  },
+  aliases = {
+    gas    = "ABS_Y",
+    brake  = "ABS_Z",
+    clutch = "ABS_RZ",
+  },
+}
+"#;
+
+const VKB_STICK_LUA: &str = r#"
+return {
+  match = { name = "VKBsim Gladiator EVO" },
+  grab = true,
+  aliases = {
+    trigger = "BTN_TRIGGER",
+    pinkie  = "BTN_PINKIE",
+  },
+}
+"#;
+
+const MW5_PROFILE_LUA: &str = r#"
+return {
+  steam_app_id = { 784080, 2000890 },
+  virtual_devices = {
+    joystick = true,
+    gamepad  = false,
+    keyboard = true,
+    mouse    = false,
+  },
+  devices = {
+    g920 = { grab = true, ff_target = false },
+  },
+  mappings = {
+    g920 = {
+      gas = pedal_to_numpad({
+        hysteresis = 0.02,
+        mode = "hold",
+        bands = {
+          { min = 0.0, max = 0.5, out = key("KEY_KP0") },
+          { min = 0.5, max = 1.0, out = key("KEY_KP9") },
+        },
+      }),
+      brake = {
+        pedal_to_btn({ threshold = 0.5, out = key("KEY_SPACE") }),
+        pedal_to_btn({ threshold = 0.5, invert = true, out = key("KEY_E") }),
+      },
+    },
+    vkb_stick = {
+      ABS_X = axis_to_axis({
+        out = joy_axis("ABS_X"),
+        deadzone = 0.0,
+        outer_deadzone = 1.0,
+        curve = 1.0,
+      }),
+      ABS_Y = axis_to_axis({
+        out = joy_axis("ABS_Y"),
+        cubic = 0.5,
+      }),
+      ABS_Z = axis_to_axis({
+        out = joy_axis("ABS_Z"),
+        points = { { 0.0, 0.0 }, { 0.5, 0.25 }, { 1.0, 1.0 } },
+      }),
+      trigger = toggle({ name = "fire_lock", out = joy_btn(1) }),
+      pinkie  = shift("sniper"),
+      BTN_THUMB = pulse({ out = key("KEY_R"), duration_ms = 40 }),
+      BTN_TOP   = multi({ key("KEY_LEFTSHIFT"), key("KEY_W") }),
+      chord({ inputs = { "BTN_BASE", "BTN_BASE2" }, out = key("KEY_ESC") }),
+      thumbstick({
+        x = "ABS_RX",
+        y = "ABS_RY",
+        out_x = joy_axis("ABS_RX"),
+        out_y = joy_axis("ABS_RY"),
+        deadzone = 0.1,
+        curve = 2.0,
+      }),
+    },
+  },
+  layers = {
+    sniper = {
+      vkb_stick = {
+        ABS_X = axis_to_axis({
+          out = joy_axis("ABS_X"),
+          curve = 3.0,
+        }),
+      },
+    },
+  },
+}
+"#;
+
+#[test]
+fn loads_valid_lua_configs_and_executes_compiled_profile() {
+    let cfg = ConfigSet::load_from_sources(
+        &[("g920", G920_LUA), ("vkb_stick", VKB_STICK_LUA)],
+        &[("mw5", MW5_PROFILE_LUA)],
+    )
+    .expect("valid config should load and validate");
+
+    // Steam App ID list lookup.
+    assert_eq!(
+        cfg.profile_for_steam_app(784080).map(|p| p.name.as_str()),
+        Some("mw5")
+    );
+    assert_eq!(
+        cfg.profile_for_steam_app(2000890).map(|p| p.name.as_str()),
+        Some("mw5")
+    );
+    assert!(cfg.profile_for_steam_app(999999).is_none());
+
+    // Device match metadata and per-profile overrides.
+    let g920 = cfg.device("g920").unwrap();
+    assert_eq!(g920.matcher.vendor, Some(0x046d));
+    assert_eq!(g920.matcher.product, Some(0xc262));
+    assert!(g920.ff_target);
+
+    let mut compiled = cfg.compile_profile("mw5").unwrap();
+    let g920_idx = compiled.device_index("g920").unwrap();
+    let stick_idx = compiled.device_index("vkb_stick").unwrap();
+    assert!(!compiled.devices()[g920_idx].ff_target); // overridden by profile
+    assert!(compiled.virtual_devices.joystick);
+    assert!(compiled.virtual_devices.keyboard);
+    assert!(!compiled.virtual_devices.gamepad);
+
+    let mut out = OutBuf::new();
+    let mut obs = NoopObserver;
+
+    // Device-level (invert=true) + translator-level invert composition on brake (ABS_Z):
+    // Raw 0 = physically pressed on G920 -> KEY_SPACE pressed, KEY_E stays released.
+    compiled.handle_event(
+        g920_idx,
+        InputEvent::new(EV_ABS, ABS_Z, 0),
+        0,
+        &mut out,
+        &mut obs,
+    );
+    assert_eq!(
+        out.as_slice(),
+        &[OutputEvent::new(
+            VirtualDeviceKind::VKeyboard,
+            EV_KEY,
+            KEY_SPACE,
+            1
+        )]
+    );
+
+    // Base layer ABS_X half deflection -> linear ~16384.
+    out.clear();
+    compiled.handle_event(
+        stick_idx,
+        InputEvent::new(EV_ABS, ABS_X, 16384),
+        10,
+        &mut out,
+        &mut obs,
+    );
+    assert!((out.as_slice()[0].value - 16384).abs() <= 2);
+
+    // Hold pinkie -> activates "sniper" layer (curve = 3.0), half deflection -> ~4096.
+    out.clear();
+    compiled.handle_event(
+        stick_idx,
+        InputEvent::new(EV_KEY, BTN_PINKIE, 1),
+        20,
+        &mut out,
+        &mut obs,
+    );
+    out.clear();
+    compiled.handle_event(
+        stick_idx,
+        InputEvent::new(EV_ABS, ABS_X, 16384),
+        30,
+        &mut out,
+        &mut obs,
+    );
+    assert!((out.as_slice()[0].value - 4096).abs() <= 16);
+
+    // Built-in idle profile always compiles.
+    let idle = cfg.compile_profile("idle").unwrap();
+    assert_eq!(idle.name, "idle");
+    assert!(idle.devices().is_empty());
+}
+
+#[test]
+fn loads_from_directory_and_respects_explicit_device_id() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("cpit_test_cfg_{unique}"));
+    let dev_dir = root.join("devices");
+    let prof_dir = root.join("profiles");
+    fs::create_dir_all(&dev_dir).unwrap();
+    fs::create_dir_all(&prof_dir).unwrap();
+
+    fs::write(
+        dev_dir.join("pedals_file.lua"),
+        r#"return { id = "pedals", match = { name = "Pedals" } }"#,
+    )
+    .unwrap();
+    fs::write(
+        prof_dir.join("racing.lua"),
+        r#"
+        return {
+          steam_app_id = 12345,
+          virtual_devices = { gamepad = true },
+          mappings = {
+            pedals = {
+              BTN_SOUTH = btn_to_btn(gamepad_btn("A")),
+            },
+          },
+        }
+        "#,
+    )
+    .unwrap();
+
+    let cfg = ConfigSet::load_from_dir(&root).unwrap();
+    assert!(cfg.device("pedals").is_some());
+    assert!(cfg.device("pedals_file").is_none());
+    assert_eq!(
+        cfg.profile_for_steam_app(12345).map(|p| p.name.as_str()),
+        Some("racing")
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn rejects_malformed_lua_and_blocks_sandbox_escape() {
+    let err = ConfigSet::load_from_sources(&[("bad", "return { invalid syntax")], &[]).unwrap_err();
+    assert!(matches!(err, ConfigError::Lua { .. }));
+
+    // `os` and `io` are excluded from the sandbox.
+    let sandbox_err =
+        ConfigSet::load_from_sources(&[("escape", r#"os.execute("echo pwned"); return {}"#)], &[])
+            .unwrap_err();
+    assert!(matches!(sandbox_err, ConfigError::Lua { .. }));
+}
+
+#[test]
+fn validates_duplicate_ids_steam_app_ids_and_reserved_idle() {
+    // Duplicate device IDs (filename stem vs explicit id override).
+    let dup_dev = ConfigSet::load_from_sources(
+        &[
+            ("g920", "return {}"),
+            ("other_file", r#"return { id = "g920" }"#),
+        ],
+        &[],
+    )
+    .unwrap_err();
+    assert!(dup_dev.to_string().contains("duplicate device id 'g920'"));
+
+    // Duplicate Steam App IDs across two profiles.
+    let dup_app = ConfigSet::load_from_sources(
+        &[],
+        &[
+            ("game_a", "return { steam_app_id = 784080 }"),
+            ("game_b", "return { steam_app_id = { 100, 784080 } }"),
+        ],
+    )
+    .unwrap_err();
+    assert!(dup_app
+        .to_string()
+        .contains("duplicate steam_app_id 784080"));
+
+    // Reserved profile name "idle".
+    let idle_err = ConfigSet::load_from_sources(&[], &[("idle", "return {}")]).unwrap_err();
+    assert!(idle_err.to_string().contains("reserved"));
+}
+
+#[test]
+fn validates_unknown_devices_events_aliases_layers_and_curves() {
+    // Invalid key name in DSL helper.
+    let bad_key = ConfigSet::load_from_sources(
+        &[("dev", "return {}")],
+        &[(
+            "p",
+            r#"return { mappings = { dev = { BTN_SOUTH = btn_to_btn(key("KEY_DOES_NOT_EXIST")) } } }"#,
+        )],
+    )
+    .unwrap_err();
+    assert!(bad_key.to_string().contains("KEY_DOES_NOT_EXIST"));
+
+    // Out-of-range joy_btn(57).
+    let bad_joy_btn = ConfigSet::load_from_sources(
+        &[("dev", "return {}")],
+        &[(
+            "p",
+            r#"return { mappings = { dev = { BTN_SOUTH = btn_to_btn(joy_btn(57)) } } }"#,
+        )],
+    )
+    .unwrap_err();
+    assert!(bad_joy_btn.to_string().contains("1..=56"));
+
+    // Unknown device in mappings.
+    let unknown_dev = ConfigSet::load_from_sources(
+        &[],
+        &[(
+            "p",
+            r#"return { mappings = { ghost = { BTN_SOUTH = btn_to_btn(key("KEY_A")) } } }"#,
+        )],
+    )
+    .unwrap_err();
+    assert!(unknown_dev.to_string().contains("unknown device 'ghost'"));
+
+    // Unknown event / alias on device.
+    let unknown_alias = ConfigSet::load_from_sources(
+        &[("dev", "return {}")],
+        &[(
+            "p",
+            r#"return { mappings = { dev = { nonexistent_pedal = pedal_to_btn({ threshold = 0.5, out = key("KEY_A") }) } } }"#,
+        )],
+    )
+    .unwrap_err();
+    assert!(unknown_alias.to_string().contains("nonexistent_pedal"));
+
+    // Unknown layer name in shift().
+    let unknown_layer = ConfigSet::load_from_sources(
+        &[("dev", "return {}")],
+        &[(
+            "p",
+            r#"return { mappings = { dev = { BTN_PINKIE = shift("missing_layer") } } }"#,
+        )],
+    )
+    .unwrap_err();
+    assert!(unknown_layer.to_string().contains("missing_layer"));
+
+    // Conflicting curve options (curve + cubic).
+    let bad_curve = ConfigSet::load_from_sources(
+        &[("dev", "return {}")],
+        &[(
+            "p",
+            r#"return { mappings = { dev = { ABS_X = axis_to_axis({ out = joy_axis("ABS_X"), curve = 2.0, cubic = 0.5 }) } } }"#,
+        )],
+    )
+    .unwrap_err();
+    assert!(bad_curve.to_string().contains("at most one"));
+
+    // Invalid deadzone caught by dry-run compile during ConfigSet load.
+    let bad_dz = ConfigSet::load_from_sources(
+        &[("dev", "return {}")],
+        &[(
+            "p",
+            r#"return { mappings = { dev = { ABS_X = axis_to_axis({ out = joy_axis("ABS_X"), deadzone = 0.8, outer_deadzone = 0.5 }) } } }"#,
+        )],
+    )
+    .unwrap_err();
+    assert!(matches!(bad_dz, ConfigError::Compile { .. }));
+}

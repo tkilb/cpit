@@ -52,10 +52,23 @@ return {
     vkb_stick = {
       ABS_X       = axis_to_axis({ out = joy_axis("ABS_X"), deadzone = 0.05, outer_deadzone = 0.95, curve = 2.0 }),
       BTN_TRIGGER = toggle({ name = "fire_lock", out = joy_btn(1) }),
+      BTN_PINKIE  = shift("sniper"),
+    },
+  },
+  layers = {
+    sniper = {
+      vkb_stick = {
+        ABS_X = axis_to_axis({ out = joy_axis("ABS_X"), deadzone = 0.05, curve = 3.0 }),
+      },
     },
   },
 }
 ```
+
+### Lua DSL Quick Reference
+- **Output Targets**: `key("KEY_*")`, `mouse_btn("BTN_*")`, `mouse_rel("REL_*")`, `joy_btn(1..56 | "BTN_*")`, `joy_axis("ABS_*")`, `gamepad_btn("A" | "BTN_*")`, `gamepad_axis("ABS_*")`.
+- **Translators**: `btn_to_btn`, `btn_to_axis`, `btn_to_rel`, `axis_to_axis`, `axis_to_btn`, `axis_to_rel`, `pedal_to_btn`, `pedal_to_numpad`, `toggle`, `pulse`, `multi`, `chord`, `thumbstick`, `layer` / `shift`.
+- **Response Curves** (on `axis_to_axis`, `axis_to_rel`, `thumbstick`): `curve = <gamma>` (exponent), `cubic = <0..1>` (S-curve), or `points = { {x, y}, ... }` (symmetric or asymmetric piecewise).
 
 ## Steam Launch Options
 
