@@ -323,7 +323,7 @@ fn configure_joystick(fd: RawFd, ff_effects_max: u32) -> io::Result<()> {
     }
 
     ioctl_int(fd, UI_SET_EVBIT, EV_ABS)?;
-    // 8 analog axes
+    // 11 analog axes (8 classic DirectInput axes + 3 extra RawInput/Linux axes)
     for code in [
         ABS_X,
         ABS_Y,
@@ -333,6 +333,9 @@ fn configure_joystick(fd: RawFd, ff_effects_max: u32) -> io::Result<()> {
         ABS_RZ,
         ABS_THROTTLE,
         ABS_RUDDER,
+        ABS_WHEEL,
+        ABS_GAS,
+        ABS_BRAKE,
     ] {
         setup_abs_axis(fd, code, DEFAULT_AXIS_MIN, DEFAULT_AXIS_MAX)?;
     }
