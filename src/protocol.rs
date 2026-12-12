@@ -1,0 +1,87 @@
+//! Length-prefixed JSON IPC protocol between `cpit` CLI and `cpit daemon`.
+
+use std::io::{self, Read, Write};
+
+use serde::{Deserialize, Serialize};
+
+/// Maximum single IPC frame size (64 KiB) to prevent unbounded allocations.
+pub const MAX_FRAME_BYTES: usize = 64 * 1024;
+
+/// Request sent from a CLI client to the running `cpit daemon`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case")]
+pub enum IpcRequest {
+    Ping,
+    Status,
+    SwitchProfile { name: String },
+    Reload,
+    Release { device: Option<String> },
+    Grab { device: Option<String> },
+    Stop,
+}
+
+/// Grab/connection state of a physical device reported by `cpit status`.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PhysicalDeviceState {
+    Grabbed,
+    Released,
+    Disconnected,
+}
+
+/// Per-device status summary in `DaemonStatus`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceStatusEntry {
+    pub id: String,
+    pub state: PhysicalDeviceState,
+}
+
+/// Snapshot returned by `cpit status`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DaemonStatus {
+    pub active_profile: String,
+    pub virtual_devices: Vec<String>,
+    pub physical_devices: Vec<DeviceStatusEntry>,
+}
+
+/// Response sent from `cpit daemon` back to a CLI client.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum IpcResponse {
+    Ok { message: Option<String> },
+    Status(DaemonStatus),
+    Error { message: String },
+}
+
+/// Writes a length-prefixed (big-endian `u32`) JSON frame to `writer`.
+pub fn write_frame<W: Write, T: Serialize>(writer: &mut W, msg: &T) -> io::Result<()> {
+    let payload = serde_json::to_vec(msg)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+    if payload.len() > MAX_FRAME_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("IPC frame exceeds maximum size ({MAX_FRAME_BYTES} bytes)"),
+        ));
+    }
+    let len_be = (payload.len() as u32).to_be_bytes();
+    writer.write_all(&len_be)?;
+    writer.write_all(&payload)?;
+    writer.flush()
+}
+
+/// Reads a length-prefixed (big-endian `u32`) JSON frame from `reader`.
+pub fn read_frame<R: Read, T: for<'de> Deserialize<'de>>(reader: &mut R) -> io::Result<T> {
+    let mut len_buf = [0u8; 4];
+    reader.read_exact(&mut len_buf)?;
+    let len = u32::from_be_bytes(len_buf) as usize;
+    if len == 0 || len > MAX_FRAME_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("invalid IPC frame length: {len}"),
+        ));
+    }
+    let mut payload = vec![0u8; len];
+    reader.read_exact(&mut payload)?;
+    serde_json::from_slice(&payload)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))
+}

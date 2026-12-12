@@ -1,15 +1,15 @@
 # CPit Agent State
 
 ## Current Status
-- **Phase**: Phase 2 — Lua Configuration Engine & Validation Complete (ready to begin Phase 3)
+- **Phase**: Phase 3 — Linux I/O Layer Complete (ready to begin Phase 4)
 - **Active Blockers**: None
-- **Next Step**: Begin Phase 3 — Linux I/O layer (`evdev`, `uinput`, `udev`, `timerfd`, `inotify`, `flock` + Unix socket IPC) behind testable traits (`src/io/traits.rs`).
+- **Next Step**: Begin Phase 4 — single-threaded `epoll` daemon loop (`src/daemon/`), profile-driven V-Device diffing, `release`/`grab`, fail-safe `inotify` hot-reload, and fake-I/O integration tests (`tests/fake_io.rs`, `tests/integration_pipeline.rs`, `tests/integration_lifecycle.rs`).
 
 ## Phase Checklist
 - [x] **Phase 0**: Requirements (`reqs.md`), architecture plan (`plan.md`), repo-native agent kit (`AGENTS.md`, `.planning/STATE.md`, `scripts/verify.sh`), and initial `docs/tech/` + `docs/user/`.
 - [x] **Phase 1**: Core types, all v1 translators + response curves, flat `CompiledProfile` compiler, and unit tests.
 - [x] **Phase 2**: `mlua` configuration loader, DSL helpers, validation, and config tests.
-- [ ] **Phase 3**: Linux I/O layer (`evdev`, `uinput`, `udev`, `timerfd`, `inotify`, `flock` + Unix socket IPC) behind testable traits.
+- [x] **Phase 3**: Linux I/O layer (`evdev`, `uinput`, `udev`, `timerfd`, `inotify`, `flock` + Unix socket IPC) behind testable traits.
 - [ ] **Phase 4**: Single-threaded `epoll` daemon loop, V-Device diffing, `release`/`grab`, fail-safe hot-reload, and fake-I/O integration tests.
 - [ ] **Phase 5**: CLI (`daemon`, `launch`, `profile`, `reload`, `release`, `grab`, `status`, `stop`), Steam `AppId` resolution, optional `systemd` unit, and concurrency/race tests.
 - [ ] **Phase 6**: Hot-path benchmarks (`criterion`), real-hardware validation, and sample configs.
@@ -31,3 +31,7 @@
 - **Phase 2 Implementation Notes**:
   - Uses `mlua` 0.10 with vendored Lua 5.4 in a restricted sandbox (`TABLE | STRING | MATH | UTF8` only; `io`/`os`/`package`/`debug` excluded).
   - `ConfigSet::load_from_dir()` / `load_from_sources()` performs full validation including dry-run `compiler::compile()` for every profile, rejecting duplicate device IDs, duplicate Steam App IDs, reserved `"idle"` profile name, unknown devices/aliases/layers, invalid event codes, and conflicting curve options.
+- **Phase 3 Implementation Notes**:
+  - Narrow I/O traits (`EvdevSource`, `UinputSink`, `HotplugMonitor`, `Clock`, `Timer`, `ConfigWatcher`) in `src/io/traits.rs` decouple the daemon from Linux syscalls while exposing `RawFd` for `epoll`.
+  - Direct Linux kernel ABI via `libc` (zero `libudev` C link dependency): `evdev` (`EVIOCGRAB`, `O_RDONLY`/`O_RDWR`, `EVIOCGABS`), `uinput` (`UI_DEV_SETUP`/`UI_ABS_SETUP` for all 4 V-Devices + v2 `EV_FF` hook), `/dev/input` `inotify` hotplug monitor, `timerfd`, `inotify` config watcher + `ReloadDebouncer`, `flock` `InstanceLock`, and length-prefixed JSON IPC over Unix socket.
+  - `unsafe_code = "deny"` crate-wide with tightly scoped `#[allow(unsafe_code)]` only in low-level Linux syscall modules under `src/io/`.
