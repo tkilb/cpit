@@ -120,6 +120,8 @@ For games with an intermediate launcher that exits before the game itself:
 cpit launch --no-revert -- %command%
 ```
 
+See [launch-options.md](launch-options.md) for detailed guidance and examples on co-existing with `gamescope`, `mangohud`, `gamemoderun`, `prime-run`, environment variables, `SDL_GAMECONTROLLER_IGNORE_DEVICES`, Lutris, and Heroic.
+
 ## CLI Quick Reference
 
 | Command | Description |
