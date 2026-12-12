@@ -84,19 +84,19 @@ return {
 }
 ```
 
-### Action-First Declarative Style (`actions = { action(...), ... }`)
-You can also organize a profile by **what each action does** instead of by device. Omitting `from` automatically registers the action as a `todo` placeholder (in file order), and bare targets (`to = key("KEY_ENTER")`) imply `btn_to_btn`:
+### Action-First Declarative Style (`maps = { map(...), ... }`)
+You can also organize a profile by **what each bind does** instead of by device (`actions` / `action` also work as aliases). Omitting `from` automatically registers the entry as a `todo` placeholder (in file order), and bare targets (`to = key("KEY_ENTER")`) imply `btn_to_btn`:
 
 ```lua
 return {
   steam_app_id = 2168680,
   virtual_devices = { joystick = true, keyboard = true },
-  actions = {
-    action("Target Select",   { from = "vkb_right.p1",  to = key("KEY_ENTER") }),
-    action("Fire Single",     { from = "vkb_right.t1a", to = pulse({ out = key("KEY_SPACE"), duration_ms = 50 }) }),
-    action("Activate Brake",  { from = { "orion2.t2_down", "orion2.t3_forward" }, to = key("KEY_B") }),
-    action("Yaw Rudder",      { neg = "tlcm.left", pos = "tlcm.right", to = combined_axis({ out = joy_axis("ABS_RZ"), invert = true }) }),
-    action("Toggle Radar",    {                         to = key("KEY_R"), note = "put on base" }), -- automatic TODO!
+  maps = {
+    map("Target Select",  { from = "vkb_right.p1",  to = key("KEY_ENTER") }),
+    map("Fire Single",    { from = "vkb_right.t1a", to = pulse({ out = key("KEY_SPACE"), duration_ms = 50 }) }),
+    map("Activate Brake", { from = { "orion2.t2_down", "orion2.t3_forward" }, to = key("KEY_B") }),
+    map("Yaw Rudder",     { neg = "tlcm.left", pos = "tlcm.right", to = combined_axis({ out = joy_axis("ABS_RZ"), invert = true }) }),
+    map("Toggle Radar",   {                         to = key("KEY_R"), note = "put on base" }), -- automatic TODO!
   },
 }
 ```

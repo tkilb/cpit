@@ -224,20 +224,19 @@ fn register_dsl(lua: &Lua) -> mlua::Result<()> {
         })?,
     )?;
 
-    // `action("Target Select", { from = "vkb_right.p1", to = key("KEY_ENTER") })`
-    // Omitting `from` automatically registers the action as a pending TODO placeholder.
-    g.set(
-        "action",
-        lua.create_function(|lua, (name, opts): (String, Option<Table>)| {
-            let tbl = match opts {
-                Some(t) => t,
-                None => lua.create_table()?,
-            };
-            tbl.set("__cpit_action", true)?;
-            tbl.set("name", name)?;
-            Ok(tbl)
-        })?,
-    )?;
+    // `map("Target Select", { from = "vkb_right.p1", to = key("KEY_ENTER") })`
+    // (also aliased as `action(...)`). Omitting `from` automatically registers a TODO placeholder.
+    let map_fn = |lua: &Lua, (name, opts): (String, Option<Table>)| -> mlua::Result<Table> {
+        let tbl = match opts {
+            Some(t) => t,
+            None => lua.create_table()?,
+        };
+        tbl.set("__cpit_action", true)?;
+        tbl.set("name", name)?;
+        Ok(tbl)
+    };
+    g.set("map", lua.create_function(map_fn)?)?;
+    g.set("action", lua.create_function(map_fn)?)?;
 
     Ok(())
 }
@@ -481,15 +480,21 @@ pub fn load_profile_from_str(
             layer_names_set.insert(layer_name);
         }
     }
+    let maps_tbl = tbl
+        .get::<Option<Table>>("maps")
+        .map_err(|e| lua_err(&format!("profile '{name}'.maps"), e))?;
     let actions_tbl = tbl
         .get::<Option<Table>>("actions")
         .map_err(|e| lua_err(&format!("profile '{name}'.actions"), e))?;
-    if let Some(ref at) = actions_tbl {
-        for item in at.sequence_values::<Table>() {
-            let act = item.map_err(|e| lua_err(&format!("profile '{name}'.actions"), e))?;
+    for list_tbl in [maps_tbl.as_ref(), actions_tbl.as_ref()]
+        .into_iter()
+        .flatten()
+    {
+        for item in list_tbl.sequence_values::<Table>() {
+            let act = item.map_err(|e| lua_err(&format!("profile '{name}'.maps"), e))?;
             if let Some(lname) = act
                 .get::<Option<String>>("layer")
-                .map_err(|e| lua_err(&format!("profile '{name}'.actions.layer"), e))?
+                .map_err(|e| lua_err(&format!("profile '{name}'.maps.layer"), e))?
             {
                 layer_names_set.insert(lname);
             }
@@ -508,11 +513,11 @@ pub fn load_profile_from_str(
         layer_ids.insert(lname, (i + 1) as u8);
     }
 
-    // Parse action-first declarative `actions = { action(...), ... }` list
-    if let Some(at) = actions_tbl {
+    // Parse action-first declarative `maps = { map(...), ... }` (and `actions = { action(...), ... }`)
+    for list_tbl in [maps_tbl, actions_tbl].into_iter().flatten() {
         parse_actions_list(
             name,
-            &at,
+            &list_tbl,
             devices,
             &layer_ids,
             &mut profile.mappings,

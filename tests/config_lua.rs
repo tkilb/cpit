@@ -606,8 +606,8 @@ fn declarative_actions_dsl_supports_bindings_layers_groups_and_auto_todos() {
       steam_app_id = 2168680,
       virtual_devices = { joystick = true, keyboard = true },
       actions = {
-        -- Bare target shorthand
-        action("Target Select", { from = "vkb_stick.trigger", to = key("KEY_ENTER") }),
+        -- Bare target shorthand (both `map(...)` and `action(...)` work)
+        map("Target Select", { from = "vkb_stick.trigger", to = key("KEY_ENTER") }),
         -- Multi-input from list (both inputs emit KEY_B)
         action("Activate Brake", { from = { "vkb_stick.BTN_THUMB", "vkb_stick.BTN_TOP" }, to = key("KEY_B") }),
         -- Combined axis via neg/pos
