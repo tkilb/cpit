@@ -1,17 +1,17 @@
 # CPit Agent State
 
 ## Current Status
-- **Phase**: Phase 3 — Linux I/O Layer Complete (ready to begin Phase 4)
+- **Phase**: Phase 4 — Daemon Event Loop, V-Device Diffing & Fail-Safe Hot-Reload Complete (ready to begin Phase 5)
 - **Active Blockers**: None
-- **Next Step**: Begin Phase 4 — single-threaded `epoll` daemon loop (`src/daemon/`), profile-driven V-Device diffing, `release`/`grab`, fail-safe `inotify` hot-reload, and fake-I/O integration tests (`tests/fake_io.rs`, `tests/integration_pipeline.rs`, `tests/integration_lifecycle.rs`).
+- **Next Step**: Begin Phase 5 — CLI (`daemon`, `launch`, `profile`, `reload`, `release`, `grab`, `status`, `todo`, `stop`), Steam `AppId` resolution, optional `systemd/cpit.service`, and concurrency/race tests (`tests/concurrency.rs`).
 
 ## Phase Checklist
 - [x] **Phase 0**: Requirements (`reqs.md`), architecture plan (`plan.md`), repo-native agent kit (`AGENTS.md`, `.planning/STATE.md`, `scripts/verify.sh`), and initial `docs/tech/` + `docs/user/`.
 - [x] **Phase 1**: Core types, all v1 translators + response curves, flat `CompiledProfile` compiler, and unit tests.
 - [x] **Phase 2**: `mlua` configuration loader, DSL helpers, validation, and config tests.
 - [x] **Phase 3**: Linux I/O layer (`evdev`, `uinput`, `udev`, `timerfd`, `inotify`, `flock` + Unix socket IPC) behind testable traits.
-- [ ] **Phase 4**: Single-threaded `epoll` daemon loop, V-Device diffing, `release`/`grab`, fail-safe hot-reload, and fake-I/O integration tests.
-- [ ] **Phase 5**: CLI (`daemon`, `launch`, `profile`, `reload`, `release`, `grab`, `status`, `stop`), Steam `AppId` resolution, optional `systemd` unit, and concurrency/race tests.
+- [x] **Phase 4**: Single-threaded `epoll` daemon loop, V-Device diffing, `release`/`grab`, fail-safe hot-reload, and fake-I/O integration tests.
+- [ ] **Phase 5**: CLI (`daemon`, `launch`, `profile`, `reload`, `release`, `grab`, `status`, `todo`, `stop`), Steam `AppId` resolution, optional `systemd` unit, and concurrency/race tests.
 - [ ] **Phase 6**: Hot-path benchmarks (`criterion`), real-hardware validation, and sample configs.
 
 ## Locked Architectural Decisions
@@ -37,3 +37,7 @@
   - `unsafe_code = "deny"` crate-wide with tightly scoped `#[allow(unsafe_code)]` only in low-level Linux syscall modules under `src/io/`.
 - **Action Inventory Placeholders (`todo` / `unmapped`)**:
   - Added `todo(...)` Lua DSL helper usable inline on any device input (base or named layer) and in profile-level `unmapped = { ... }` inventory lists, compiled into cold-path `CompiledProfile::placeholders()` with zero hot-path overhead and surfaced in `DaemonStatus::pending_todos` (and Phase 5 `cpit todo [profile]`).
+- **Phase 4 Implementation Notes**:
+  - `DaemonState<B: DaemonBackend, O: StateObserver>` owns all hot-path state with zero locks and zero heap allocations in `process_device_events()` / `flush_out_buf()`.
+  - Profile switching & hot-reload clear all held virtual outputs, diff active vs. desired V-Devices (preserving unchanged `uinput` FDs), and keep fail-safe rollback on invalid Lua.
+  - Real Linux `epoll` loop (`src/daemon/mod.rs`) multiplexes `IpcServer`, `HotplugMonitor`, `Timer`, `ConfigWatcher`, and active physical `EvdevSource` FDs, syncing device FDs only when `fd_generation` changes.
