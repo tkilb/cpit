@@ -1,6 +1,6 @@
 //! Typed Intermediate Representation (IR) for devices, profiles, and translators.
 //!
-//! In Phase 2, the `mlua` loader populates these structs from Lua files and
+//! The YAML loader populates these structs from `.yaml`/`.yml` files and
 //! passes them through strict validation before `compiler::compile()` turns
 //! them into a flat, zero-allocation `CompiledProfile`.
 
@@ -30,7 +30,7 @@ pub struct AxisCalibrationIr {
     pub invert: bool,
 }
 
-/// Device configuration IR (`~/.config/cpit/devices/<name>.lua`).
+/// Device configuration IR (`~/.config/cpit/devices/<name>.yaml`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeviceConfigIr {
     pub id: String,
@@ -232,7 +232,7 @@ impl PlaceholderIr {
     }
 }
 
-/// Profile configuration IR (`~/.config/cpit/profiles/<name>.lua`).
+/// Profile configuration IR (`~/.config/cpit/profiles/<name>.yaml`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProfileConfigIr {
     pub name: String,

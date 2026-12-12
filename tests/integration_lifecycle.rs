@@ -4,7 +4,7 @@
 //! - Switching to `idle` destroying V-Devices & releasing physical grabs
 //! - Mid-game `release` / `grab` (all & per-device) keeping V-Devices alive
 //! - Hotplug connect & disconnect mid-profile
-//! - Fail-safe debounced hot-reload preserving last known-good profile on invalid Lua
+//! - Fail-safe debounced hot-reload preserving last known-good profile on invalid YAML
 
 mod common;
 
@@ -17,40 +17,36 @@ use cpit::io::traits::{Clock, HotplugEvent, PhysicalDeviceInfo};
 use cpit::protocol::{IpcRequest, IpcResponse, PhysicalDeviceState};
 use cpit::types::{InputEvent, NoopObserver, OutputEvent, VirtualDeviceKind};
 
-const STICK_LUA: &str = r#"
-return {
-  match = { vendor = 0x231d, product = 0x0200 },
-  grab = true,
-}
+const STICK_YAML: &str = r#"
+match:
+  vendor: 0x231d
+  product: 0x0200
+grab: true
 "#;
 
-const PROFILE_A_LUA: &str = r#"
-return {
-  virtual_devices = { joystick = true, keyboard = true, gamepad = false },
-  mappings = {
-    stick = {
-      BTN_TRIGGER = btn_to_btn(key("KEY_SPACE")),
-    },
-  },
-}
+const PROFILE_A_YAML: &str = r#"
+virtual_devices:
+  joystick: true
+  keyboard: true
+  gamepad: false
+maps:
+  - { from: stick.BTN_TRIGGER, to: key:KEY_SPACE }
 "#;
 
-const PROFILE_B_LUA: &str = r#"
-return {
-  virtual_devices = { joystick = true, keyboard = false, gamepad = true },
-  mappings = {
-    stick = {
-      BTN_TRIGGER = btn_to_btn(gamepad_btn("A")),
-    },
-  },
-}
+const PROFILE_B_YAML: &str = r#"
+virtual_devices:
+  joystick: true
+  keyboard: false
+  gamepad: true
+maps:
+  - { from: stick.BTN_TRIGGER, to: gamepad_btn:A }
 "#;
 
 #[test]
 fn profile_switching_diffs_virtual_devices_and_clears_held_outputs() {
     let mut backend = FakeBackend::new(
-        vec![("stick", STICK_LUA)],
-        vec![("a", PROFILE_A_LUA), ("b", PROFILE_B_LUA)],
+        vec![("stick", STICK_YAML)],
+        vec![("a", PROFILE_A_YAML), ("b", PROFILE_B_YAML)],
     );
     let stick_hw = FakeEvdevShared::new(PhysicalDeviceInfo {
         path: PathBuf::from("/dev/input/event1"),
@@ -136,7 +132,7 @@ fn profile_switching_diffs_virtual_devices_and_clears_held_outputs() {
 
 #[test]
 fn mid_game_release_and_grab_clears_outputs_and_keeps_vdevices_alive() {
-    let mut backend = FakeBackend::new(vec![("stick", STICK_LUA)], vec![("a", PROFILE_A_LUA)]);
+    let mut backend = FakeBackend::new(vec![("stick", STICK_YAML)], vec![("a", PROFILE_A_YAML)]);
     let stick_hw = FakeEvdevShared::new(PhysicalDeviceInfo {
         path: PathBuf::from("/dev/input/event1"),
         vendor: 0x231d,
@@ -226,7 +222,7 @@ fn mid_game_release_and_grab_clears_outputs_and_keeps_vdevices_alive() {
 
 #[test]
 fn hotplug_disconnect_clears_outputs_and_reconnect_reattaches() {
-    let mut backend = FakeBackend::new(vec![("stick", STICK_LUA)], vec![("a", PROFILE_A_LUA)]);
+    let mut backend = FakeBackend::new(vec![("stick", STICK_YAML)], vec![("a", PROFILE_A_YAML)]);
     let stick_info = PhysicalDeviceInfo {
         path: PathBuf::from("/dev/input/event9"),
         vendor: 0x231d,
@@ -278,7 +274,7 @@ fn hotplug_disconnect_clears_outputs_and_reconnect_reattaches() {
 
 #[test]
 fn fail_safe_debounced_hot_reload_preserves_active_profile_and_vdevices() {
-    let mut backend = FakeBackend::new(vec![("stick", STICK_LUA)], vec![("a", PROFILE_A_LUA)]);
+    let mut backend = FakeBackend::new(vec![("stick", STICK_YAML)], vec![("a", PROFILE_A_YAML)]);
     let stick_hw = FakeEvdevShared::new(PhysicalDeviceInfo {
         path: PathBuf::from("/dev/input/event1"),
         vendor: 0x231d,
@@ -305,8 +301,8 @@ fn fail_safe_debounced_hot_reload_preserves_active_profile_and_vdevices() {
 
     let mut clock = FakeClock::new(10_000_000);
 
-    // 1. Corrupt profile A with invalid Lua and trigger debounced hot-reload.
-    daemon.backend_mut().profiles_lua[0].1 = "return { broken syntax".into();
+    // 1. Corrupt profile A with invalid YAML and trigger debounced hot-reload.
+    daemon.backend_mut().profiles_yaml[0].1 = "maps: [ broken: yaml: [".into();
     daemon.notify_config_changed(clock.now_ns());
 
     // Before 100 ms debounce expires -> no reload yet.
@@ -335,16 +331,14 @@ fn fail_safe_debounced_hot_reload_preserves_active_profile_and_vdevices() {
     );
 
     // 2. Fix profile A to map BTN_TRIGGER -> KEY_E (same V-Devices!) and reload.
-    daemon.backend_mut().profiles_lua[0].1 = r#"
-    return {
-      virtual_devices = { joystick = true, keyboard = true, gamepad = false },
-      mappings = {
-        stick = {
-          BTN_TRIGGER = btn_to_btn(key("KEY_E")),
-        },
-      },
-    }
-    "#
+    daemon.backend_mut().profiles_yaml[0].1 = r#"
+virtual_devices:
+  joystick: true
+  keyboard: true
+  gamepad: false
+maps:
+  - { from: stick.BTN_TRIGGER, to: key:KEY_E }
+"#
     .into();
     daemon.notify_config_changed(clock.now_ns());
     let t = clock.advance_ms(100);

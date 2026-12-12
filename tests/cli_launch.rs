@@ -48,31 +48,27 @@ fn builds_sdl_ignore_devices_for_grabbed_devices_and_preserves_existing() {
         &[
             (
                 "vkb",
-                "return { match = { vendor = 0x231d, product = 0x0200 }, grab = true }",
+                "match: { vendor: 0x231d, product: 0x0200 }\ngrab: true\n",
             ),
             (
                 "orion2",
-                "return { match = { vendor = 0x4098, product = 0xbe62 }, grab = true }",
+                "match: { vendor: 0x4098, product: 0xbe62 }\ngrab: true\n",
             ),
             (
                 "passive_kb",
-                "return { match = { vendor = 0xbeeb, product = 0x0002 }, grab = false }",
+                "match: { vendor: 0xbeeb, product: 0x0002 }\ngrab: false\n",
             ),
         ],
         &[(
             "sim",
             r#"
-            return {
-              devices = {
-                orion2 = { grab = false },
-              },
-              mappings = {
-                vkb        = { BTN_TRIGGER = btn_to_btn(key("KEY_SPACE")) },
-                orion2     = { BTN_TRIGGER = btn_to_btn(key("KEY_E")) },
-                passive_kb = { KEY_F1      = btn_to_btn(key("KEY_F2")) },
-              },
-            }
-            "#,
+devices:
+  orion2: { grab: false }
+maps:
+  - { from: vkb.BTN_TRIGGER, to: key:KEY_SPACE }
+  - { from: orion2.BTN_TRIGGER, to: key:KEY_E }
+  - { from: passive_kb.KEY_F1, to: key:KEY_F2 }
+"#,
         )],
     )
     .unwrap();
@@ -101,27 +97,19 @@ fn cli_launch_autostarts_daemon_reverts_on_exit_and_supports_no_revert_and_todo(
     fs::create_dir_all(&prof_dir).unwrap();
 
     // Zero virtual_devices enabled so this test runs cleanly even without /dev/uinput access.
+    fs::write(dev_dir.join("stick.yaml"), "match:\n  name: NoSuchHW\n").unwrap();
     fs::write(
-        dev_dir.join("stick.lua"),
-        "return { match = { name = 'NoSuchHW' } }",
-    )
-    .unwrap();
-    fs::write(
-        prof_dir.join("mw5.lua"),
+        prof_dir.join("mw5.yaml"),
         r#"
-        return {
-          steam_app_id = 784080,
-          virtual_devices = {},
-          mappings = {
-            stick = {
-              BTN_THUMB2 = todo("Override Shutdown", { note = "assign later" }),
-            },
-          },
-          unmapped = {
-            todo("Coolant Flush", { out = key("KEY_C") }),
-          },
-        }
-        "#,
+steam_app_id: 784080
+virtual_devices: {}
+maps:
+  - name: Override Shutdown
+    note: assign later
+    from: stick.BTN_THUMB2
+  - name: Coolant Flush
+    to: key:KEY_C
+"#,
     )
     .unwrap();
 

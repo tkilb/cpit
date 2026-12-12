@@ -59,7 +59,7 @@ impl ReloadDebouncer {
     }
 }
 
-/// Linux `inotify` watcher monitoring `<config_dir>/{devices,profiles}` for `.lua` changes.
+/// Linux `inotify` watcher monitoring `<config_dir>/{devices,profiles}` for `.yaml`/`.yml` changes.
 #[derive(Debug)]
 pub struct LinuxConfigWatcher {
     fd: OwnedFd,
@@ -157,7 +157,7 @@ impl ConfigWatcher for LinuxConfigWatcher {
                     let name_bytes = &buf[name_start..name_end];
                     if let Ok(cstr) = CStr::from_bytes_until_nul(name_bytes) {
                         if let Ok(s) = cstr.to_str() {
-                            if s.ends_with(".lua") {
+                            if s.ends_with(".yaml") || s.ends_with(".yml") {
                                 changed = true;
                             }
                         }

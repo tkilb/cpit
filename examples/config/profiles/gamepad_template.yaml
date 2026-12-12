@@ -1,0 +1,29 @@
+# Sample Xbox 360 V-Gamepad template demonstrating thumbstick radial deadzone/curve and chords.
+
+virtual_devices:
+  joystick: false
+  gamepad: true
+  keyboard: true
+  mouse: false
+
+maps:
+  - name: Left Stick
+    x: vkb_gladiator.ABS_X
+    y: vkb_gladiator.ABS_Y
+    to:
+      thumbstick:
+        out_x: gamepad_axis:ABS_X
+        out_y: gamepad_axis:ABS_Y
+        deadzone: 0.08
+        outer_deadzone: 0.96
+        cubic: 0.4
+
+  - { from: vkb_gladiator.trigger, to: gamepad_btn:A }
+  - { from: vkb_gladiator.thumb, to: gamepad_btn:B }
+
+  - name: Pause Chord
+    from: [vkb_gladiator.BTN_BASE, vkb_gladiator.BTN_BASE2]
+    to: { chord: key:KEY_ESC }
+
+  - name: Menu / Start
+    to: gamepad_btn:START

@@ -130,7 +130,7 @@ fn linux_timerfd_arms_and_fires_monotonically() {
 }
 
 #[test]
-fn linux_inotify_config_watcher_filters_lua_files() {
+fn linux_inotify_config_watcher_filters_yaml_files() {
     let dir = unique_temp_dir("cpit_inotify");
     let profiles_dir = dir.join("profiles");
     fs::create_dir_all(&profiles_dir).unwrap();
@@ -139,12 +139,16 @@ fn linux_inotify_config_watcher_filters_lua_files() {
     assert!(watcher.raw_fd() >= 0);
     assert!(!watcher.poll_changed().unwrap());
 
-    // Non-.lua file changes are ignored.
+    // Non-.yaml/.yml file changes are ignored.
     fs::write(profiles_dir.join("notes.txt"), "hello").unwrap();
     assert!(!watcher.poll_changed().unwrap());
 
-    // .lua file write is detected.
-    fs::write(profiles_dir.join("mw5.lua"), "return {}").unwrap();
+    // .yaml file write is detected.
+    fs::write(profiles_dir.join("mw5.yaml"), "maps: []\n").unwrap();
+    assert!(watcher.poll_changed().unwrap());
+
+    // .yml file write is also detected.
+    fs::write(profiles_dir.join("alt.yml"), "maps: []\n").unwrap();
     assert!(watcher.poll_changed().unwrap());
 
     // Subsequent poll with no new changes returns false.

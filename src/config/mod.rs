@@ -1,8 +1,8 @@
-//! Configuration discovery (`~/.config/cpit/`), Lua 5.4 evaluation, IR, and validation.
+//! Configuration discovery (`~/.config/cpit/`), YAML parsing, IR, and validation.
 
 pub mod ir;
-pub mod lua;
 pub mod validate;
+pub mod yaml;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 
 use crate::compiler::{compile, CompiledProfile};
 use crate::config::ir::{DeviceConfigIr, ProfileConfigIr};
-use crate::config::lua::{load_device_from_str, load_profile_from_str};
 use crate::config::validate::{validate_config_set, ConfigError};
+use crate::config::yaml::{load_device_from_str, load_profile_from_str};
 
 /// Resolves the default CPit configuration directory (`$XDG_CONFIG_HOME/cpit` or `~/.config/cpit`).
 pub fn default_config_dir() -> PathBuf {
@@ -37,10 +37,10 @@ pub struct ConfigSet {
 }
 
 impl ConfigSet {
-    /// Loads and validates `devices/*.lua` and `profiles/*.lua` from `root_dir`.
+    /// Loads and validates `devices/*.{yaml,yml}` and `profiles/*.{yaml,yml}` from `root_dir`.
     pub fn load_from_dir(root_dir: &Path) -> Result<Self, ConfigError> {
-        let device_files = collect_lua_files(&root_dir.join("devices"))?;
-        let profile_files = collect_lua_files(&root_dir.join("profiles"))?;
+        let device_files = collect_yaml_files(&root_dir.join("devices"))?;
+        let profile_files = collect_yaml_files(&root_dir.join("profiles"))?;
 
         let mut device_sources: Vec<(String, String)> = Vec::with_capacity(device_files.len());
         for path in device_files {
@@ -74,7 +74,7 @@ impl ConfigSet {
         Self::load_from_sources(&dev_refs, &prof_refs)
     }
 
-    /// Loads and validates devices and profiles directly from `(name, lua_source)` slices.
+    /// Loads and validates devices and profiles directly from `(name, yaml_source)` slices.
     pub fn load_from_sources(
         device_sources: &[(&str, &str)],
         profile_sources: &[(&str, &str)],
@@ -157,7 +157,7 @@ impl ConfigSet {
     }
 }
 
-fn collect_lua_files(dir: &Path) -> Result<Vec<PathBuf>, ConfigError> {
+fn collect_yaml_files(dir: &Path) -> Result<Vec<PathBuf>, ConfigError> {
     if !dir.exists() {
         return Ok(Vec::new());
     }
@@ -172,7 +172,12 @@ fn collect_lua_files(dir: &Path) -> Result<Vec<PathBuf>, ConfigError> {
             source,
         })?;
         let path = entry.path();
-        if path.is_file() && path.extension().and_then(|e| e.to_str()) == Some("lua") {
+        if path.is_file()
+            && matches!(
+                path.extension().and_then(|e| e.to_str()),
+                Some("yaml" | "yml")
+            )
+        {
             paths.push(path);
         }
     }

@@ -6,8 +6,8 @@ CPit is a single-binary, Rust-based Linux input remapping daemon and Steam launc
 
 ```text
 Cold Path (startup / hot-reload)
-  ~/.config/cpit/{devices,profiles}/*.lua
-      │  mlua (Lua 5.4)
+  ~/.config/cpit/{devices,profiles}/*.{yaml,yml}
+      │  serde_yaml_ng (declarative YAML)
       ▼
   Typed IR + Strict Validation
       │  compiler::compile()

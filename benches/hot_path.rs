@@ -7,60 +7,51 @@ use cpit::config::ConfigSet;
 use cpit::event_codes::*;
 use cpit::types::{InputEvent, NoopObserver, OutBuf};
 
-const BENCH_DEVICE_LUA: &str = r#"
-return {
-  match = { name = "Bench Stick" },
-  axes = {
-    ABS_Z = { min = 0, max = 255, invert = true },
-  },
-}
+const BENCH_DEVICE_YAML: &str = r#"
+match:
+  name: Bench Stick
+axes:
+  ABS_Z: { min: 0, max: 255, invert: true }
 "#;
 
-const BENCH_PROFILE_LUA: &str = r#"
-return {
-  virtual_devices = { joystick = true, keyboard = true },
-  mappings = {
-    stick = {
-      BTN_TRIGGER = btn_to_btn(key("KEY_SPACE")),
-      ABS_X       = axis_to_axis({ out = joy_axis("ABS_X"), deadzone = 0.05, outer_deadzone = 0.95 }),
-      ABS_Y       = axis_to_axis({ out = joy_axis("ABS_Y"), deadzone = 0.05, outer_deadzone = 0.95, curve = 2.0 }),
-      ABS_RX      = axis_to_axis({ out = joy_axis("ABS_RX"), deadzone = 0.05, outer_deadzone = 0.95, cubic = 0.5 }),
-      ABS_Z       = pedal_to_numpad({
-        hysteresis = 0.01,
-        mode = "hold",
-        bands = {
-          { min = 0.0, max = 0.2, out = key("KEY_KP0") },
-          { min = 0.2, max = 0.4, out = key("KEY_KP2") },
-          { min = 0.4, max = 0.6, out = key("KEY_KP5") },
-          { min = 0.6, max = 0.8, out = key("KEY_KP7") },
-          { min = 0.8, max = 1.0, out = key("KEY_KP9") },
-        },
-      }),
-      BTN_PINKIE  = shift("sniper"),
-      thumbstick({
-        x = "ABS_THROTTLE",
-        y = "ABS_RUDDER",
-        out_x = joy_axis("ABS_THROTTLE"),
-        out_y = joy_axis("ABS_RUDDER"),
-        deadzone = 0.1,
-        curve = 2.0,
-      }),
-    },
-  },
-  layers = {
-    sniper = {
-      stick = {
-        ABS_Y = axis_to_axis({ out = joy_axis("ABS_Y"), deadzone = 0.05, curve = 3.0 }),
-      },
-    },
-  },
-}
+const BENCH_PROFILE_YAML: &str = r#"
+virtual_devices:
+  joystick: true
+  keyboard: true
+maps:
+  - { from: stick.BTN_TRIGGER, to: key:KEY_SPACE }
+  - { from: stick.ABS_X, to: { axis_to_axis: { out: joy_axis:ABS_X, deadzone: 0.05, outer_deadzone: 0.95 } } }
+  - { from: stick.ABS_Y, to: { axis_to_axis: { out: joy_axis:ABS_Y, deadzone: 0.05, outer_deadzone: 0.95, curve: 2.0 } } }
+  - { from: stick.ABS_RX, to: { axis_to_axis: { out: joy_axis:ABS_RX, deadzone: 0.05, outer_deadzone: 0.95, cubic: 0.5 } } }
+  - from: stick.ABS_Z
+    to:
+      pedal_to_numpad:
+        hysteresis: 0.01
+        mode: hold
+        bands:
+          - { min: 0.0, max: 0.2, out: key:KEY_KP0 }
+          - { min: 0.2, max: 0.4, out: key:KEY_KP2 }
+          - { min: 0.4, max: 0.6, out: key:KEY_KP5 }
+          - { min: 0.6, max: 0.8, out: key:KEY_KP7 }
+          - { min: 0.8, max: 1.0, out: key:KEY_KP9 }
+  - { from: stick.BTN_PINKIE, to: { shift: sniper } }
+  - x: stick.ABS_THROTTLE
+    y: stick.ABS_RUDDER
+    to:
+      thumbstick:
+        out_x: joy_axis:ABS_THROTTLE
+        out_y: joy_axis:ABS_RUDDER
+        deadzone: 0.1
+        curve: 2.0
+  - layer: sniper
+    from: stick.ABS_Y
+    to: { axis_to_axis: { out: joy_axis:ABS_Y, deadzone: 0.05, curve: 3.0 } }
 "#;
 
 fn bench_hot_path(c: &mut Criterion) {
     let cfg = ConfigSet::load_from_sources(
-        &[("stick", BENCH_DEVICE_LUA)],
-        &[("bench", BENCH_PROFILE_LUA)],
+        &[("stick", BENCH_DEVICE_YAML)],
+        &[("bench", BENCH_PROFILE_YAML)],
     )
     .unwrap();
     let mut profile = cfg.compile_profile("bench").unwrap();

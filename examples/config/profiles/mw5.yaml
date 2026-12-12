@@ -1,0 +1,84 @@
+# Sample MechWarrior 5: Mercenaries profile combining VKB stick + G920 pedals.
+# Steam Launch Options: `cpit launch -- %command%`
+
+steam_app_id: 784080
+virtual_devices:
+  joystick: true
+  gamepad: false # hidden to avoid XInput conflicts
+  keyboard: true
+  mouse: false
+
+maps:
+  # 10-band throttle via numpad 0..9 pulse on band transitions
+  - name: Throttle Bands
+    from: g920.gas
+    to:
+      pedal_to_numpad:
+        hysteresis: 0.02
+        mode: pulse
+        pulse_ms: 40
+        bands:
+          - { min: 0.0, max: 0.1, out: key:KEY_KP0 }
+          - { min: 0.1, max: 0.2, out: key:KEY_KP1 }
+          - { min: 0.2, max: 0.3, out: key:KEY_KP2 }
+          - { min: 0.3, max: 0.4, out: key:KEY_KP3 }
+          - { min: 0.4, max: 0.5, out: key:KEY_KP4 }
+          - { min: 0.5, max: 0.6, out: key:KEY_KP5 }
+          - { min: 0.6, max: 0.7, out: key:KEY_KP6 }
+          - { min: 0.7, max: 0.8, out: key:KEY_KP7 }
+          - { min: 0.8, max: 0.9, out: key:KEY_KP8 }
+          - { min: 0.9, max: 1.0, out: key:KEY_KP9 }
+
+  - name: Jump Jets / Brake
+    from: g920.brake
+    to: { pedal_to_btn: { threshold: 0.4, out: key:KEY_SPACE } }
+
+  - name: Reverse Throttle Toggle
+    from: g920.clutch
+
+  - name: Torso Twist X
+    from: vkb_gladiator.ABS_X
+    to:
+      axis_to_axis: { out: joy_axis:ABS_X, deadzone: 0.05, outer_deadzone: 0.95, curve: 1.8 }
+
+  - name: Torso Pitch Y
+    from: vkb_gladiator.ABS_Y
+    to:
+      axis_to_axis: { out: joy_axis:ABS_Y, deadzone: 0.05, outer_deadzone: 0.95, curve: 1.8 }
+
+  - name: Fire Group 1
+    from: vkb_gladiator.trigger
+    to: joy_btn:1
+
+  - name: Fire Group Lock
+    from: vkb_gladiator.thumb
+    to: { toggle: { name: fire_group_lock, out: joy_btn:2 } }
+
+  - name: Sniper Mode Shift
+    from: vkb_gladiator.pinkie
+    to: { shift: sniper }
+
+  # Hold pinkie switch for high-precision aiming curve
+  - name: Sniper Aim X
+    layer: sniper
+    from: vkb_gladiator.ABS_X
+    to:
+      axis_to_axis: { out: joy_axis:ABS_X, deadzone: 0.05, outer_deadzone: 0.95, curve: 3.0 }
+
+  - name: Sniper Aim Y
+    layer: sniper
+    from: vkb_gladiator.ABS_Y
+    to:
+      axis_to_axis: { out: joy_axis:ABS_Y, deadzone: 0.05, outer_deadzone: 0.95, curve: 3.0 }
+
+  # Unmapped action inventory: run `cpit todo mw5` to review what still needs binding
+  - name: Override Shutdown
+    from: vkb_gladiator.BTN_TOP
+    note: bind to key:KEY_O
+
+  - name: Night Vision
+    note: put on base switch
+    to: key:KEY_N
+
+  - name: Center Legs to Torso
+    to: key:KEY_C

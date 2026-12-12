@@ -30,51 +30,44 @@ static GLOBAL: CountingAlloc = CountingAlloc;
 
 #[test]
 fn hot_path_performs_zero_heap_allocations() {
-    let dev_lua = r#"
-    return {
-      match = { name = "ZeroAlloc Stick" },
-      axes = { ABS_Z = { min = 0, max = 255, invert = true } },
-    }
-    "#;
-    let prof_lua = r#"
-    return {
-      virtual_devices = { joystick = true, keyboard = true },
-      mappings = {
-        stick = {
-          BTN_TRIGGER = btn_to_btn(key("KEY_SPACE")),
-          BTN_THUMB   = toggle({ name = "fire_lock", out = joy_btn(1) }),
-          BTN_TOP     = pulse({ out = key("KEY_R"), duration_ms = 25 }),
-          BTN_PINKIE  = shift("sniper"),
-          ABS_X       = axis_to_axis({ out = joy_axis("ABS_X"), deadzone = 0.05, curve = 2.0 }),
-          ABS_Z       = pedal_to_numpad({
-            mode = "hold",
-            bands = {
-              { min = 0.0, max = 0.5, out = key("KEY_KP0") },
-              { min = 0.5, max = 1.0, out = key("KEY_KP9") },
-            },
-          }),
-          thumbstick({
-            x = "ABS_RX",
-            y = "ABS_RY",
-            out_x = joy_axis("ABS_RX"),
-            out_y = joy_axis("ABS_RY"),
-            deadzone = 0.1,
-            cubic = 0.5,
-          }),
-        },
-      },
-      layers = {
-        sniper = {
-          stick = {
-            ABS_X = axis_to_axis({ out = joy_axis("ABS_X"), curve = 3.0 }),
-          },
-        },
-      },
-    }
-    "#;
+    let dev_yaml = r#"
+match:
+  name: ZeroAlloc Stick
+axes:
+  ABS_Z: { min: 0, max: 255, invert: true }
+"#;
+    let prof_yaml = r#"
+virtual_devices:
+  joystick: true
+  keyboard: true
+maps:
+  - { from: stick.BTN_TRIGGER, to: key:KEY_SPACE }
+  - { from: stick.BTN_THUMB, to: { toggle: { name: fire_lock, out: joy_btn:1 } } }
+  - { from: stick.BTN_TOP, to: { pulse: { out: key:KEY_R, duration_ms: 25 } } }
+  - { from: stick.BTN_PINKIE, to: { shift: sniper } }
+  - { from: stick.ABS_X, to: { axis_to_axis: { out: joy_axis:ABS_X, deadzone: 0.05, curve: 2.0 } } }
+  - from: stick.ABS_Z
+    to:
+      pedal_to_numpad:
+        mode: hold
+        bands:
+          - { min: 0.0, max: 0.5, out: key:KEY_KP0 }
+          - { min: 0.5, max: 1.0, out: key:KEY_KP9 }
+  - x: stick.ABS_RX
+    y: stick.ABS_RY
+    to:
+      thumbstick:
+        out_x: joy_axis:ABS_RX
+        out_y: joy_axis:ABS_RY
+        deadzone: 0.1
+        cubic: 0.5
+  - layer: sniper
+    from: stick.ABS_X
+    to: { axis_to_axis: { out: joy_axis:ABS_X, curve: 3.0 } }
+"#;
 
-    // Cold path: Lua evaluation + profile compilation (allocations allowed here).
-    let cfg = ConfigSet::load_from_sources(&[("stick", dev_lua)], &[("p", prof_lua)]).unwrap();
+    // Cold path: YAML parsing + profile compilation (allocations allowed here).
+    let cfg = ConfigSet::load_from_sources(&[("stick", dev_yaml)], &[("p", prof_yaml)]).unwrap();
     let mut profile = cfg.compile_profile("p").unwrap();
     let idx = profile.device_index("stick").unwrap();
     let mut out = OutBuf::new();

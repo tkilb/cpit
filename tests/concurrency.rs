@@ -149,11 +149,8 @@ fn concurrent_ipc_clients_all_receive_valid_responses() {
     let client_count = 16usize;
     let server_handle = thread::spawn(move || {
         let mut backend = FakeBackend::new(
-            vec![("stick", "return { match = { name = 'Stick' } }")],
-            vec![(
-                "p1",
-                "return { virtual_devices = { keyboard = true }, mappings = {} }",
-            )],
+            vec![("stick", "match: { name: Stick }\n")],
+            vec![("p1", "virtual_devices: { keyboard: true }\nmaps: []\n")],
         );
         let cfg = backend.load_config().unwrap();
         let mut daemon = DaemonState::new(backend, cfg, NoopObserver);
@@ -201,21 +198,19 @@ fn concurrent_ipc_clients_all_receive_valid_responses() {
 
 #[test]
 fn rapid_profile_switches_reloads_and_release_grab_never_stick_outputs() {
-    let stick_lua = "return { match = { vendor = 0x231d, product = 0x0200 }, grab = true }";
+    let stick_yaml = "match: { vendor: 0x231d, product: 0x0200 }\ngrab: true\n";
     let p1 = r#"
-    return {
-      virtual_devices = { keyboard = true, joystick = true },
-      mappings = { stick = { BTN_TRIGGER = btn_to_btn(key("KEY_SPACE")) } },
-    }
-    "#;
+virtual_devices: { keyboard: true, joystick: true }
+maps:
+  - { from: stick.BTN_TRIGGER, to: key:KEY_SPACE }
+"#;
     let p2 = r#"
-    return {
-      virtual_devices = { keyboard = true, gamepad = true },
-      mappings = { stick = { BTN_TRIGGER = btn_to_btn(key("KEY_SPACE")) } },
-    }
-    "#;
+virtual_devices: { keyboard: true, gamepad: true }
+maps:
+  - { from: stick.BTN_TRIGGER, to: key:KEY_SPACE }
+"#;
 
-    let mut backend = FakeBackend::new(vec![("stick", stick_lua)], vec![("p1", p1), ("p2", p2)]);
+    let mut backend = FakeBackend::new(vec![("stick", stick_yaml)], vec![("p1", p1), ("p2", p2)]);
     let stick_hw = FakeEvdevShared::new(PhysicalDeviceInfo {
         path: PathBuf::from("/dev/input/event1"),
         vendor: 0x231d,

@@ -149,8 +149,8 @@ impl UinputSink for FakeUinput {
 }
 
 pub struct FakeBackend {
-    pub devices_lua: Vec<(String, String)>,
-    pub profiles_lua: Vec<(String, String)>,
+    pub devices_yaml: Vec<(String, String)>,
+    pub profiles_yaml: Vec<(String, String)>,
     pub hardware: BTreeMap<PathBuf, Rc<RefCell<FakeEvdevShared>>>,
     pub output_log: Rc<RefCell<Vec<OutputEvent>>>,
     pub destroyed_vdevice_ids: Rc<RefCell<Vec<u64>>>,
@@ -159,13 +159,13 @@ pub struct FakeBackend {
 }
 
 impl FakeBackend {
-    pub fn new(devices_lua: Vec<(&str, &str)>, profiles_lua: Vec<(&str, &str)>) -> Self {
+    pub fn new(devices_yaml: Vec<(&str, &str)>, profiles_yaml: Vec<(&str, &str)>) -> Self {
         Self {
-            devices_lua: devices_lua
+            devices_yaml: devices_yaml
                 .into_iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect(),
-            profiles_lua: profiles_lua
+            profiles_yaml: profiles_yaml
                 .into_iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect(),
@@ -235,12 +235,12 @@ impl DaemonBackend for FakeBackend {
 
     fn load_config(&mut self) -> Result<ConfigSet, ConfigError> {
         let devs: Vec<(&str, &str)> = self
-            .devices_lua
+            .devices_yaml
             .iter()
             .map(|(k, v)| (k.as_str(), v.as_str()))
             .collect();
         let profs: Vec<(&str, &str)> = self
-            .profiles_lua
+            .profiles_yaml
             .iter()
             .map(|(k, v)| (k.as_str(), v.as_str()))
             .collect();

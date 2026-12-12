@@ -48,4 +48,8 @@
 - **Phase 6 Implementation Notes**:
   - `benches/hot_path.rs` (`criterion`) measured native dispatch latencies of 11.9 ns (`btn_to_btn`) to 51.6 ns (`thumbstick_radial`) — 20x–80x faster than the sub-microsecond target.
   - `tests/hot_path_zero_alloc.rs` proves 0 heap allocations on the hot path via a custom counting `GlobalAlloc`.
-  - Added validated sample config templates under `examples/config/` (`g920.lua`, `vkb_gladiator.lua`, `mw5.lua`, `gamepad_template.lua`), regression-tested by `tests/config_lua.rs`.
+  - Added validated sample config templates under `examples/config/` (`g920.yaml`, `vkb_gladiator.yaml`, `mw5.yaml`, `gamepad_template.yaml`), regression-tested by `tests/config_yaml.rs`.
+- **YAML Config Migration**:
+  - Replaced `mlua` (vendored Lua 5.4) completely with `serde_yaml_ng` (`src/config/yaml.rs`) lowering into the unchanged format-agnostic IR (`src/config/ir.rs`).
+  - Unified profile schema on `maps:` with always-optional `name`, prefixed output target strings (`key:KEY_SPACE`, `joy_btn:1`, `joy_axis:ABS_X`, etc.), tagged translator objects, and automatic `todo` placeholders when `from` or `to` is omitted.
+  - Updated `LinuxConfigWatcher` to watch `.yaml` / `.yml` files, updated `Makefile`, `docs/`, `examples/config/`, and all test/benchmark suites.

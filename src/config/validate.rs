@@ -7,14 +7,14 @@ use std::path::PathBuf;
 use crate::compiler::{compile, CompileError};
 use crate::config::ir::{DeviceConfigIr, ProfileConfigIr};
 
-/// Structured error for Lua loading, config discovery, validation, and compilation.
+/// Structured error for YAML loading, config discovery, validation, and compilation.
 #[derive(Debug)]
 pub enum ConfigError {
     Io {
         path: PathBuf,
         source: std::io::Error,
     },
-    Lua {
+    Yaml {
         context: String,
         message: String,
     },
@@ -31,7 +31,7 @@ impl fmt::Display for ConfigError {
             Self::Io { path, source } => {
                 write!(f, "I/O error reading '{}': {source}", path.display())
             }
-            Self::Lua { context, message } => write!(f, "Lua error in {context}: {message}"),
+            Self::Yaml { context, message } => write!(f, "YAML error in {context}: {message}"),
             Self::Validation(msg) => write!(f, "configuration validation error: {msg}"),
             Self::Compile { profile, source } => {
                 write!(f, "failed to compile profile '{profile}': {source}")

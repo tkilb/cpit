@@ -16,7 +16,7 @@ install: build install-config
 
 install-config:
 	mkdir -p "$(CONFIGDIR)/devices" "$(CONFIGDIR)/profiles"
-	@for f in examples/config/devices/*.lua; do \
+	@for f in examples/config/devices/*.yaml; do \
 		base="$$(basename "$$f")"; \
 		dest="$(CONFIGDIR)/devices/$$base"; \
 		if [ ! -e "$$dest" ]; then \
@@ -26,7 +26,7 @@ install-config:
 			echo "Preserved existing $$dest"; \
 		fi; \
 	done
-	@for f in examples/config/profiles/*.lua; do \
+	@for f in examples/config/profiles/*.yaml; do \
 		base="$$(basename "$$f")"; \
 		dest="$(CONFIGDIR)/profiles/$$base"; \
 		if [ ! -e "$$dest" ]; then \

@@ -1,4 +1,4 @@
-//! End-to-end integration tests: Lua config -> compile -> DaemonState ->
+//! End-to-end integration tests: YAML config -> compile -> DaemonState ->
 //! fake evdev input -> fake uinput output assertions (zero real hardware).
 
 mod common;
@@ -11,67 +11,48 @@ use cpit::event_codes::*;
 use cpit::io::traits::{Clock, OpenMode, PhysicalDeviceInfo};
 use cpit::types::{InputEvent, NoopObserver, OutputEvent, VirtualDeviceKind};
 
-const STICK_LUA: &str = r#"
-return {
-  match = { vendor = 0x231d, product = 0x0200 },
-  grab = true,
-  ff_target = true,
-  aliases = {
-    trigger = "BTN_TRIGGER",
-    pinkie  = "BTN_PINKIE",
-  },
-}
+const STICK_YAML: &str = r#"
+match:
+  vendor: 0x231d
+  product: 0x0200
+grab: true
+ff_target: true
+aliases:
+  trigger: BTN_TRIGGER
+  pinkie: BTN_PINKIE
 "#;
 
-const PEDALS_LUA: &str = r#"
-return {
-  match = { vendor = 0x046d, product = 0xc262 },
-  grab = true,
-  axes = {
-    ABS_Z = { invert = true }, -- runtime absinfo supplies min=0, max=255
-  },
-  aliases = {
-    brake = "ABS_Z",
-  },
-}
+const PEDALS_YAML: &str = r#"
+match:
+  vendor: 0x046d
+  product: 0xc262
+grab: true
+axes:
+  ABS_Z: { invert: true } # runtime absinfo supplies min=0, max=255
+aliases:
+  brake: ABS_Z
 "#;
 
-const SIM_PROFILE_LUA: &str = r#"
-return {
-  steam_app_id = 784080,
-  virtual_devices = {
-    joystick = true,
-    keyboard = true,
-  },
-  mappings = {
-    stick = {
-      ABS_X     = axis_to_axis({ out = joy_axis("ABS_X"), curve = 1.0 }),
-      trigger   = pulse({ out = joy_btn(1), duration_ms = 50 }),
-      pinkie    = shift("sniper"),
-      BTN_TOP   = todo("Override Shutdown"),
-    },
-    pedals = {
-      brake = pedal_to_btn({ threshold = 0.5, out = key("KEY_SPACE") }),
-    },
-  },
-  layers = {
-    sniper = {
-      stick = {
-        ABS_X = axis_to_axis({ out = joy_axis("ABS_X"), curve = 3.0 }),
-      },
-    },
-  },
-  unmapped = {
-    todo("Coolant Flush", { out = key("KEY_C") }),
-  },
-}
+const SIM_PROFILE_YAML: &str = r#"
+steam_app_id: 784080
+virtual_devices:
+  joystick: true
+  keyboard: true
+maps:
+  - { from: stick.ABS_X, to: { axis_to_axis: { out: joy_axis:ABS_X, curve: 1.0 } } }
+  - { from: stick.trigger, to: { pulse: { out: joy_btn:1, duration_ms: 50 } } }
+  - { from: stick.pinkie, to: { shift: sniper } }
+  - { name: Override Shutdown, from: stick.BTN_TOP }
+  - { from: pedals.brake, to: { pedal_to_btn: { threshold: 0.5, out: key:KEY_SPACE } } }
+  - { layer: sniper, from: stick.ABS_X, to: { axis_to_axis: { out: joy_axis:ABS_X, curve: 3.0 } } }
+  - { name: Coolant Flush, to: key:KEY_C }
 "#;
 
 #[test]
 fn end_to_end_pipeline_routes_axes_pulses_layers_and_runtime_absinfo() {
     let mut backend = FakeBackend::new(
-        vec![("stick", STICK_LUA), ("pedals", PEDALS_LUA)],
-        vec![("sim", SIM_PROFILE_LUA)],
+        vec![("stick", STICK_YAML), ("pedals", PEDALS_YAML)],
+        vec![("sim", SIM_PROFILE_YAML)],
     );
 
     let stick_hw = FakeEvdevShared::new(PhysicalDeviceInfo {
