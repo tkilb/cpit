@@ -2,6 +2,20 @@
 
 > **Sample Configs**: Ready-to-copy templates live in `examples/config/` (`devices/g920.lua`, `devices/vkb_gladiator.lua`, `profiles/mw5.lua`, `profiles/gamepad_template.lua`).
 
+## Installation
+
+Build the release binary into `~/bin/cpit` and seed `~/.config/cpit/` with sample templates (preserving any existing configs):
+
+```bash
+make install
+```
+
+Optionally install the `systemd --user` unit:
+
+```bash
+make install-service
+```
+
 ## Configuration Layout (`~/.config/cpit/`)
 
 CPit uses Lua 5.4 for device and profile configuration:
