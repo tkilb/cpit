@@ -148,6 +148,18 @@ pub enum TranslatorSpec {
     Chord {
         out: OutputTarget,
     },
+    CombinedAxis {
+        out: OutputTarget,
+        invert: bool,
+        invert_neg: bool,
+        invert_pos: bool,
+        deadzone: f32,
+        outer_deadzone: f32,
+        sensitivity: f32,
+        curve: CurveSpec,
+        out_min: i32,
+        out_max: i32,
+    },
     Thumbstick {
         out_x: OutputTarget,
         out_y: OutputTarget,

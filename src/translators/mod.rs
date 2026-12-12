@@ -11,7 +11,7 @@ pub mod stateful;
 
 use crate::translators::axis::{AxisToAxis, AxisToBtn, AxisToRel, PedalToBtn, PedalToNumpad};
 use crate::translators::button::{BtnToAxis, BtnToBtn, BtnToRel};
-use crate::translators::group::{Chord, LayerSwitch, Thumbstick};
+use crate::translators::group::{Chord, CombinedAxis, LayerSwitch, Thumbstick};
 use crate::translators::stateful::{Multi, Pulse, Toggle};
 use crate::types::{OutBuf, StateObserver, TimestampNs};
 
@@ -30,6 +30,7 @@ pub enum Translator {
     Pulse(Pulse),
     Multi(Multi),
     Chord(Chord),
+    CombinedAxis(CombinedAxis),
     Thumbstick(Thumbstick),
     LayerSwitch(LayerSwitch),
 }
@@ -62,6 +63,7 @@ impl Translator {
             | Self::AxisToRel(_)
             | Self::PedalToBtn(_)
             | Self::PedalToNumpad(_)
+            | Self::CombinedAxis(_)
             | Self::Thumbstick(_) => {}
         }
         None
@@ -76,6 +78,7 @@ impl Translator {
             Self::AxisToRel(t) => t.handle_axis(norm, now_ns, out),
             Self::PedalToBtn(t) => t.handle_axis(norm, out),
             Self::PedalToNumpad(t) => t.handle_axis(norm, now_ns, out),
+            Self::CombinedAxis(t) => t.handle_axis(slot, norm, out),
             Self::Thumbstick(t) => t.handle_axis(slot, norm, out),
             // Button-only translators ignore axis inputs.
             Self::BtnToBtn(_)
@@ -131,6 +134,7 @@ impl Translator {
             Self::Pulse(t) => t.reset(out),
             Self::Multi(t) => t.reset(out),
             Self::Chord(t) => t.reset(out),
+            Self::CombinedAxis(t) => t.reset(out),
             Self::Thumbstick(t) => t.reset(out),
             Self::LayerSwitch(t) => return t.reset(observer),
         }

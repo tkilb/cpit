@@ -11,7 +11,7 @@ use crate::translators::axis::{
 };
 use crate::translators::button::{BtnToAxis, BtnToBtn, BtnToRel};
 use crate::translators::curve::{CompiledCurve, CurveError};
-use crate::translators::group::{Chord, LayerSwitch, Thumbstick, MAX_CHORD_INPUTS};
+use crate::translators::group::{Chord, CombinedAxis, LayerSwitch, Thumbstick, MAX_CHORD_INPUTS};
 use crate::translators::stateful::{Multi, Pulse, Toggle, MAX_MULTI_TARGETS};
 use crate::translators::Translator;
 use crate::types::{
@@ -839,6 +839,44 @@ fn compile_translator(
                 });
             }
             Ok((Translator::Chord(Chord::new(*out, n as u8)), false, true))
+        }
+        TranslatorSpec::CombinedAxis {
+            out,
+            invert,
+            invert_neg,
+            invert_pos,
+            deadzone,
+            outer_deadzone,
+            sensitivity,
+            curve,
+            out_min,
+            out_max,
+        } => {
+            if n != 2 {
+                return Err(CompileError::InvalidInputCount {
+                    translator: "combined_axis",
+                    expected: "2",
+                    got: n,
+                });
+            }
+            validate_deadzone(*deadzone, *outer_deadzone)?;
+            let compiled_curve = CompiledCurve::compile(curve)?;
+            Ok((
+                Translator::CombinedAxis(CombinedAxis::new(
+                    *out,
+                    *invert,
+                    *invert_neg,
+                    *invert_pos,
+                    *deadzone,
+                    *outer_deadzone,
+                    *sensitivity,
+                    compiled_curve,
+                    *out_min,
+                    *out_max,
+                )),
+                false,
+                false,
+            ))
         }
         TranslatorSpec::Thumbstick {
             out_x,

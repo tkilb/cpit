@@ -160,6 +160,7 @@ fn register_dsl(lua: &Lua) -> mlua::Result<()> {
     register_tagged_ctor(lua, "pulse")?;
     register_tagged_ctor(lua, "multi")?;
     register_tagged_ctor(lua, "chord")?;
+    register_tagged_ctor(lua, "combined_axis")?;
     register_tagged_ctor(lua, "thumbstick")?;
 
     // `btn_to_btn` accepts either `btn_to_btn(key("KEY_SPACE"))` or `btn_to_btn({ out = ... })`.
@@ -701,6 +702,27 @@ fn parse_device_mappings_table(
                                 spec,
                             });
                         }
+                        "combined_axis" => {
+                            let neg_name: String = val_tbl.get("neg").map_err(|e| {
+                                lua_err(&format!("profile '{profile_name}'.combined_axis.neg"), e)
+                            })?;
+                            let pos_name: String = val_tbl.get("pos").map_err(|e| {
+                                lua_err(&format!("profile '{profile_name}'.combined_axis.pos"), e)
+                            })?;
+                            let (neg_type, neg_code) =
+                                resolve_device_event(profile_name, dev_cfg, &neg_name)?;
+                            let (pos_type, pos_code) =
+                                resolve_device_event(profile_name, dev_cfg, &pos_name)?;
+                            let spec = parse_translator_spec(profile_name, &val_tbl, layer_ids)?;
+                            out_mappings.push(MappingIr {
+                                layer_id,
+                                inputs: vec![
+                                    InputSourceIr::new(device_id.clone(), neg_type, neg_code),
+                                    InputSourceIr::new(device_id.clone(), pos_type, pos_code),
+                                ],
+                                spec,
+                            });
+                        }
                         "thumbstick" => {
                             let x_name: String = val_tbl.get("x").map_err(|e| {
                                 lua_err(&format!("profile '{profile_name}'.thumbstick.x"), e)
@@ -724,7 +746,7 @@ fn parse_device_mappings_table(
                         }
                         other => {
                             return Err(ConfigError::Validation(format!(
-                                "profile '{profile_name}': array entry in '{device_id}' only supports 'chord' or 'thumbstick', got '{other}'"
+                                "profile '{profile_name}': array entry in '{device_id}' only supports 'chord', 'combined_axis', or 'thumbstick', got '{other}'"
                             )));
                         }
                     }
@@ -1079,6 +1101,54 @@ fn parse_translator_spec(
         "chord" => {
             let out = parse_target(&ctx, tbl, "out")?;
             Ok(TranslatorSpec::Chord { out })
+        }
+        "combined_axis" => {
+            let out = parse_target(&ctx, tbl, "out")?;
+            let invert = tbl
+                .get::<Option<bool>>("invert")
+                .map_err(|e| lua_err(&ctx, e))?
+                .unwrap_or(false);
+            let invert_neg = tbl
+                .get::<Option<bool>>("invert_neg")
+                .map_err(|e| lua_err(&ctx, e))?
+                .unwrap_or(false);
+            let invert_pos = tbl
+                .get::<Option<bool>>("invert_pos")
+                .map_err(|e| lua_err(&ctx, e))?
+                .unwrap_or(false);
+            let deadzone = tbl
+                .get::<Option<f32>>("deadzone")
+                .map_err(|e| lua_err(&ctx, e))?
+                .unwrap_or(0.0);
+            let outer_deadzone = tbl
+                .get::<Option<f32>>("outer_deadzone")
+                .map_err(|e| lua_err(&ctx, e))?
+                .unwrap_or(1.0);
+            let sensitivity = tbl
+                .get::<Option<f32>>("sensitivity")
+                .map_err(|e| lua_err(&ctx, e))?
+                .unwrap_or(1.0);
+            let out_min = tbl
+                .get::<Option<i32>>("out_min")
+                .map_err(|e| lua_err(&ctx, e))?
+                .unwrap_or(DEFAULT_AXIS_MIN);
+            let out_max = tbl
+                .get::<Option<i32>>("out_max")
+                .map_err(|e| lua_err(&ctx, e))?
+                .unwrap_or(DEFAULT_AXIS_MAX);
+            let curve = parse_curve(&ctx, tbl)?;
+            Ok(TranslatorSpec::CombinedAxis {
+                out,
+                invert,
+                invert_neg,
+                invert_pos,
+                deadzone,
+                outer_deadzone,
+                sensitivity,
+                curve,
+                out_min,
+                out_max,
+            })
         }
         "thumbstick" => {
             let out_x = parse_target(&ctx, tbl, "out_x")?;

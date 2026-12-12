@@ -1,6 +1,9 @@
 //! Group and modifier translators: `chord`, `thumbstick`, `layer`/`shift`.
 
-use crate::translators::curve::{apply_unipolar_deadzone, scale_axis, CompiledCurve};
+use crate::translators::axis::bipolar_to_pedal;
+use crate::translators::curve::{
+    apply_deadzone, apply_unipolar_deadzone, scale_axis, CompiledCurve,
+};
 use crate::types::{
     OutBuf, OutputTarget, StateEvent, StateObserver, DEFAULT_AXIS_MAX, DEFAULT_AXIS_MIN,
 };
@@ -259,5 +262,95 @@ impl LayerSwitch {
     #[inline]
     pub const fn is_active(&self) -> bool {
         self.active
+    }
+}
+
+/// Combines two unipolar pedal/trigger axes into a single bipolar output axis
+/// (`pos - neg` in `[-1.0, 1.0]`), e.g. dual sim pedals -> rudder (`ABS_RZ`).
+///
+/// Slot `0` = negative-direction axis (`neg`), Slot `1` = positive-direction axis (`pos`).
+#[derive(Clone, Debug)]
+pub struct CombinedAxis {
+    pub out: OutputTarget,
+    pub invert: bool,
+    pub invert_neg: bool,
+    pub invert_pos: bool,
+    pub deadzone: f32,
+    pub outer_deadzone: f32,
+    pub sensitivity: f32,
+    pub curve: CompiledCurve,
+    pub out_min: i32,
+    pub out_max: i32,
+    neg_pedal: f32,
+    pos_pedal: f32,
+    last_out: i32,
+    has_emitted: bool,
+}
+
+impl CombinedAxis {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        out: OutputTarget,
+        invert: bool,
+        invert_neg: bool,
+        invert_pos: bool,
+        deadzone: f32,
+        outer_deadzone: f32,
+        sensitivity: f32,
+        curve: CompiledCurve,
+        out_min: i32,
+        out_max: i32,
+    ) -> Self {
+        Self {
+            out,
+            invert,
+            invert_neg,
+            invert_pos,
+            deadzone,
+            outer_deadzone,
+            sensitivity,
+            curve,
+            out_min,
+            out_max,
+            neg_pedal: 0.0,
+            pos_pedal: 0.0,
+            last_out: scale_axis(0.0, out_min, out_max),
+            has_emitted: false,
+        }
+    }
+
+    #[inline]
+    pub fn handle_axis(&mut self, slot: u8, norm: f32, out: &mut OutBuf) {
+        match slot {
+            0 => self.neg_pedal = bipolar_to_pedal(norm, self.invert_neg),
+            1 => self.pos_pedal = bipolar_to_pedal(norm, self.invert_pos),
+            _ => return,
+        }
+
+        let mut combined = (self.pos_pedal - self.neg_pedal).clamp(-1.0, 1.0);
+        if self.invert {
+            combined = -combined;
+        }
+        let dz = apply_deadzone(combined, self.deadzone, self.outer_deadzone);
+        let curved = self.curve.eval(dz) * self.sensitivity;
+        let scaled = scale_axis(curved, self.out_min, self.out_max);
+
+        if !self.has_emitted || scaled != self.last_out {
+            self.last_out = scaled;
+            self.has_emitted = true;
+            out.push(self.out.event(scaled));
+        }
+    }
+
+    #[inline]
+    pub fn reset(&mut self, out: &mut OutBuf) {
+        let center = scale_axis(0.0, self.out_min, self.out_max);
+        self.neg_pedal = 0.0;
+        self.pos_pedal = 0.0;
+        if self.has_emitted && self.last_out != center {
+            self.last_out = center;
+            out.push(self.out.event(center));
+        }
+        self.has_emitted = false;
     }
 }

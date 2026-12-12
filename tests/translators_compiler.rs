@@ -13,7 +13,7 @@ use cpit::translators::axis::{
 };
 use cpit::translators::button::{BtnToAxis, BtnToBtn, BtnToRel};
 use cpit::translators::curve::{apply_deadzone, CompiledCurve, CurveError, CurveSpec};
-use cpit::translators::group::{Chord, Thumbstick};
+use cpit::translators::group::{Chord, CombinedAxis, Thumbstick};
 use cpit::translators::stateful::{Multi, Pulse, Toggle};
 use cpit::types::{
     AxisCalibration, InputEvent, NoopObserver, OutBuf, OutputEvent, OutputTarget, StateEvent,
@@ -478,6 +478,48 @@ fn chord_and_thumbstick_radial_deadzone_and_curve() {
     out.clear();
     stick.reset(&mut out);
     assert_eq!(out.as_slice(), &[joy_axis(ABS_X).event(0)]);
+}
+
+#[test]
+fn combined_axis_merges_two_pedals_with_deadzone_invert_and_reset() {
+    let mut out = OutBuf::new();
+    let mut rudder = CombinedAxis::new(
+        joy_axis(ABS_RZ),
+        false,
+        false,
+        false,
+        0.05,
+        1.0,
+        1.0,
+        CompiledCurve::Linear,
+        DEFAULT_AXIS_MIN,
+        DEFAULT_AXIS_MAX,
+    );
+
+    // Both pedals released (-1.0 raw norm -> 0.0 pedal): center 0.
+    rudder.handle_axis(0, -1.0, &mut out);
+    rudder.handle_axis(1, -1.0, &mut out);
+    assert_eq!(out.as_slice(), &[joy_axis(ABS_RZ).event(0)]);
+
+    // Full left pedal (slot 0 -> +1.0 raw norm -> 1.0 pedal): -32767.
+    out.clear();
+    rudder.handle_axis(0, 1.0, &mut out);
+    assert_eq!(out.as_slice(), &[joy_axis(ABS_RZ).event(-32767)]);
+
+    // Full right pedal too (both pressed -> 1.0 - 1.0 = 0.0): cancels to 0.
+    out.clear();
+    rudder.handle_axis(1, 1.0, &mut out);
+    assert_eq!(out.as_slice(), &[joy_axis(ABS_RZ).event(0)]);
+
+    // Release left pedal while right stays pressed: +32767.
+    out.clear();
+    rudder.handle_axis(0, -1.0, &mut out);
+    assert_eq!(out.as_slice(), &[joy_axis(ABS_RZ).event(32767)]);
+
+    // Reset centers rudder to 0.
+    out.clear();
+    rudder.reset(&mut out);
+    assert_eq!(out.as_slice(), &[joy_axis(ABS_RZ).event(0)]);
 }
 
 // ---------------------------------------------------------------------------

@@ -86,7 +86,7 @@ return {
 
 ### Lua DSL Quick Reference
 - **Output Targets**: `key("KEY_*")`, `mouse_btn("BTN_*")`, `mouse_rel("REL_*")`, `joy_btn(1..56 | "BTN_*")`, `joy_axis("ABS_*")`, `gamepad_btn("A" | "BTN_*")`, `gamepad_axis("ABS_*")`.
-- **Translators**: `btn_to_btn`, `btn_to_axis`, `btn_to_rel`, `axis_to_axis`, `axis_to_btn`, `axis_to_rel`, `pedal_to_btn`, `pedal_to_numpad`, `toggle`, `pulse`, `multi`, `chord`, `thumbstick`, `layer` / `shift`.
+- **Translators**: `btn_to_btn`, `btn_to_axis`, `btn_to_rel`, `axis_to_axis`, `axis_to_btn`, `axis_to_rel`, `pedal_to_btn`, `pedal_to_numpad`, `toggle`, `pulse`, `multi`, `chord`, `combined_axis`, `thumbstick`, `layer` / `shift`.
 - **Placeholders**: `todo("action")` or `todo("action", { out = key("KEY_O"), note = "..." })` — usable inline on any device input or in a profile's top-level `unmapped = { ... }` inventory (zero runtime cost; highlighted on load and in `cpit status` / `cpit todo`).
 - **Response Curves** (on `axis_to_axis`, `axis_to_rel`, `thumbstick`): `curve = <gamma>` (exponent), `cubic = <0..1>` (S-curve), or `points = { {x, y}, ... }` (symmetric or asymmetric piecewise).
 

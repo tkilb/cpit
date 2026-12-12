@@ -515,3 +515,86 @@ fn supports_raw_numeric_event_codes_for_unnamed_hotas_buttons() {
         )]
     );
 }
+
+#[test]
+fn lua_combined_axis_merges_dual_pedals_into_bipolar_rudder() {
+    let tlcm_lua = r#"
+    return {
+      match = { vendor = 0x044f, product = 0xb371 },
+      axes = {
+        ABS_X = { min = 0, max = 1023 },
+        ABS_Y = { min = 0, max = 1023 },
+      },
+      aliases = {
+        left  = "ABS_X",
+        right = "ABS_Y",
+      },
+    }
+    "#;
+    let prof_lua = r#"
+    return {
+      virtual_devices = { joystick = true },
+      mappings = {
+        tlcm = {
+          combined_axis({
+            neg = "left",
+            pos = "right",
+            out = joy_axis("ABS_RZ"),
+            deadzone = 0.02,
+          }),
+        },
+      },
+    }
+    "#;
+
+    let cfg = ConfigSet::load_from_sources(&[("tlcm", tlcm_lua)], &[("sim", prof_lua)]).unwrap();
+    let mut compiled = cfg.compile_profile("sim").unwrap();
+    let idx = compiled.device_index("tlcm").unwrap();
+    let mut out = OutBuf::new();
+    let mut obs = NoopObserver;
+
+    // Press left pedal full (1023) -> -32767.
+    compiled.handle_event(
+        idx,
+        InputEvent::new(EV_ABS, ABS_X, 1023),
+        0,
+        &mut out,
+        &mut obs,
+    );
+    assert_eq!(
+        out.as_slice(),
+        &[OutputEvent::new(
+            VirtualDeviceKind::VJoystick,
+            EV_ABS,
+            ABS_RZ,
+            -32767
+        )]
+    );
+
+    // Release left (0), press right full (1023) -> +32767.
+    out.clear();
+    compiled.handle_event(
+        idx,
+        InputEvent::new(EV_ABS, ABS_X, 0),
+        10,
+        &mut out,
+        &mut obs,
+    );
+    out.clear();
+    compiled.handle_event(
+        idx,
+        InputEvent::new(EV_ABS, ABS_Y, 1023),
+        20,
+        &mut out,
+        &mut obs,
+    );
+    assert_eq!(
+        out.as_slice(),
+        &[OutputEvent::new(
+            VirtualDeviceKind::VJoystick,
+            EV_ABS,
+            ABS_RZ,
+            32767
+        )]
+    );
+}
