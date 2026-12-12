@@ -598,3 +598,112 @@ fn lua_combined_axis_merges_dual_pedals_into_bipolar_rudder() {
         )]
     );
 }
+
+#[test]
+fn declarative_actions_dsl_supports_bindings_layers_groups_and_auto_todos() {
+    let prof_lua = r#"
+    return {
+      steam_app_id = 2168680,
+      virtual_devices = { joystick = true, keyboard = true },
+      actions = {
+        -- Bare target shorthand
+        action("Target Select", { from = "vkb_stick.trigger", to = key("KEY_ENTER") }),
+        -- Multi-input from list (both inputs emit KEY_B)
+        action("Activate Brake", { from = { "vkb_stick.BTN_THUMB", "vkb_stick.BTN_TOP" }, to = key("KEY_B") }),
+        -- Combined axis via neg/pos
+        action("Yaw Rudder", {
+          neg = "g920.gas",
+          pos = "g920.brake",
+          to = combined_axis({ out = joy_axis("ABS_RZ"), deadzone = 0.02 }),
+        }),
+        -- Inline layer declaration without needing a separate `layers = {}` block
+        action("Sniper Shift", { from = "vkb_stick.pinkie", to = shift("sniper") }),
+        action("Pitch Base",   { from = "vkb_stick.ABS_X",  to = axis_to_axis({ out = joy_axis("ABS_X"), curve = 1.0 }) }),
+        action("Pitch Sniper", {
+          layer = "sniper",
+          from = "vkb_stick.ABS_X",
+          to = axis_to_axis({ out = joy_axis("ABS_X"), curve = 3.0 }),
+        }),
+        -- Omitting `from` automatically becomes a TODO placeholder (preserving file order!)
+        action("Toggle Radar", { to = key("KEY_R"), note = "assign to base switch" }),
+        action("Night Vision", { to = key("KEY_N") }),
+      },
+    }
+    "#;
+
+    let cfg = ConfigSet::load_from_sources(
+        &[("g920", G920_LUA), ("vkb_stick", VKB_STICK_LUA)],
+        &[("decl_sim", prof_lua)],
+    )
+    .expect("declarative actions profile should validate and compile");
+
+    let mut compiled = cfg.compile_profile("decl_sim").unwrap();
+    let stick_idx = compiled.device_index("vkb_stick").unwrap();
+    let mut out = OutBuf::new();
+    let mut obs = NoopObserver;
+
+    // 1. Bare target shorthand works.
+    compiled.handle_event(
+        stick_idx,
+        InputEvent::new(EV_KEY, BTN_TRIGGER, 1),
+        0,
+        &mut out,
+        &mut obs,
+    );
+    assert_eq!(
+        out.as_slice(),
+        &[OutputEvent::new(
+            VirtualDeviceKind::VKeyboard,
+            EV_KEY,
+            KEY_ENTER,
+            1
+        )]
+    );
+
+    // 2. Multi-input `from` binds both buttons to KEY_B.
+    out.clear();
+    compiled.handle_event(
+        stick_idx,
+        InputEvent::new(EV_KEY, BTN_TOP, 1),
+        10,
+        &mut out,
+        &mut obs,
+    );
+    assert_eq!(
+        out.as_slice(),
+        &[OutputEvent::new(
+            VirtualDeviceKind::VKeyboard,
+            EV_KEY,
+            KEY_B,
+            1
+        )]
+    );
+
+    // 3. Inline layer switching works (`curve = 3.0` on sniper layer -> ~4096 at half stick).
+    out.clear();
+    compiled.handle_event(
+        stick_idx,
+        InputEvent::new(EV_KEY, BTN_PINKIE, 1),
+        20,
+        &mut out,
+        &mut obs,
+    );
+    out.clear();
+    compiled.handle_event(
+        stick_idx,
+        InputEvent::new(EV_ABS, ABS_X, 16384),
+        30,
+        &mut out,
+        &mut obs,
+    );
+    assert!((out.as_slice()[0].value - 4096).abs() <= 16);
+
+    // 4. Omitted `from` actions become ordered TODO placeholders.
+    assert_eq!(compiled.todo_count(), 2);
+    assert_eq!(compiled.placeholders()[0].action, "Toggle Radar");
+    assert_eq!(
+        compiled.placeholders()[0].note.as_deref(),
+        Some("assign to base switch")
+    );
+    assert_eq!(compiled.placeholders()[1].action, "Night Vision");
+}

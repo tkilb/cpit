@@ -224,6 +224,21 @@ fn register_dsl(lua: &Lua) -> mlua::Result<()> {
         })?,
     )?;
 
+    // `action("Target Select", { from = "vkb_right.p1", to = key("KEY_ENTER") })`
+    // Omitting `from` automatically registers the action as a pending TODO placeholder.
+    g.set(
+        "action",
+        lua.create_function(|lua, (name, opts): (String, Option<Table>)| {
+            let tbl = match opts {
+                Some(t) => t,
+                None => lua.create_table()?,
+            };
+            tbl.set("__cpit_action", true)?;
+            tbl.set("name", name)?;
+            Ok(tbl)
+        })?,
+    )?;
+
     Ok(())
 }
 
@@ -453,29 +468,56 @@ pub fn load_profile_from_str(
         }
     }
 
-    // Discover named layers first so `layer("name")` / `shift("name")` can resolve IDs.
-    let mut layer_ids: BTreeMap<String, u8> = BTreeMap::new();
+    // Discover named layers first (from both `layers = { ... }` and `layer = "..."`
+    // inside `actions = { ... }`) so `layer("name")` / `shift("name")` can resolve IDs.
+    let mut layer_names_set: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     let layers_tbl = tbl
         .get::<Option<Table>>("layers")
         .map_err(|e| lua_err(&format!("profile '{name}'.layers"), e))?;
     if let Some(ref lt) = layers_tbl {
-        let mut names: Vec<String> = Vec::new();
         for pair in lt.pairs::<String, Table>() {
             let (layer_name, _) =
                 pair.map_err(|e| lua_err(&format!("profile '{name}'.layers"), e))?;
-            names.push(layer_name);
+            layer_names_set.insert(layer_name);
         }
-        names.sort();
-        if names.len() >= MAX_LAYERS {
-            return Err(ConfigError::Validation(format!(
-                "profile '{name}': defines {} layers, maximum is {}",
-                names.len(),
-                MAX_LAYERS - 1
-            )));
+    }
+    let actions_tbl = tbl
+        .get::<Option<Table>>("actions")
+        .map_err(|e| lua_err(&format!("profile '{name}'.actions"), e))?;
+    if let Some(ref at) = actions_tbl {
+        for item in at.sequence_values::<Table>() {
+            let act = item.map_err(|e| lua_err(&format!("profile '{name}'.actions"), e))?;
+            if let Some(lname) = act
+                .get::<Option<String>>("layer")
+                .map_err(|e| lua_err(&format!("profile '{name}'.actions.layer"), e))?
+            {
+                layer_names_set.insert(lname);
+            }
         }
-        for (i, lname) in names.into_iter().enumerate() {
-            layer_ids.insert(lname, (i + 1) as u8);
-        }
+    }
+
+    let mut layer_ids: BTreeMap<String, u8> = BTreeMap::new();
+    if layer_names_set.len() >= MAX_LAYERS {
+        return Err(ConfigError::Validation(format!(
+            "profile '{name}': defines {} layers, maximum is {}",
+            layer_names_set.len(),
+            MAX_LAYERS - 1
+        )));
+    }
+    for (i, lname) in layer_names_set.into_iter().enumerate() {
+        layer_ids.insert(lname, (i + 1) as u8);
+    }
+
+    // Parse action-first declarative `actions = { action(...), ... }` list
+    if let Some(at) = actions_tbl {
+        parse_actions_list(
+            name,
+            &at,
+            devices,
+            &layer_ids,
+            &mut profile.mappings,
+            &mut profile.placeholders,
+        )?;
     }
 
     // Parse base layer mappings (layer_id = 0)
@@ -756,6 +798,202 @@ fn parse_device_mappings_table(
                         "profile '{profile_name}': unexpected key type in mappings.{device_id}"
                     )));
                 }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn resolve_qualified_input(
+    profile_name: &str,
+    devices: &BTreeMap<String, DeviceConfigIr>,
+    spec: &str,
+) -> Result<InputSourceIr, ConfigError> {
+    let (device_id, event_name) = spec.split_once('.').ok_or_else(|| {
+        ConfigError::Validation(format!(
+            "profile '{profile_name}': expected '<device>.<input>' in action, got '{spec}'"
+        ))
+    })?;
+    let dev_cfg = devices.get(device_id).ok_or_else(|| {
+        ConfigError::Validation(format!(
+            "profile '{profile_name}': action references unknown device '{device_id}'"
+        ))
+    })?;
+    let (ev_type, code) = resolve_device_event(profile_name, dev_cfg, event_name)?;
+    Ok(InputSourceIr::new(device_id.to_string(), ev_type, code))
+}
+
+fn parse_actions_list(
+    profile_name: &str,
+    actions_tbl: &Table,
+    devices: &BTreeMap<String, DeviceConfigIr>,
+    layer_ids: &BTreeMap<String, u8>,
+    out_mappings: &mut Vec<MappingIr>,
+    out_placeholders: &mut Vec<PlaceholderIr>,
+) -> Result<(), ConfigError> {
+    for item in actions_tbl.sequence_values::<Table>() {
+        let act = item.map_err(|e| lua_err(&format!("profile '{profile_name}'.actions"), e))?;
+        if !act.get::<bool>("__cpit_action").unwrap_or(false) {
+            return Err(ConfigError::Validation(format!(
+                "profile '{profile_name}'.actions: entries must be created with action(\"Name\", {{ ... }})"
+            )));
+        }
+        let action_name: String = act
+            .get::<String>("name")
+            .map_err(|e| lua_err(&format!("profile '{profile_name}'.action.name"), e))?
+            .trim()
+            .to_string();
+        if action_name.is_empty() {
+            return Err(ConfigError::Validation(format!(
+                "profile '{profile_name}'.actions: action name must not be empty"
+            )));
+        }
+
+        let layer_name: Option<String> = act.get("layer").map_err(|e| {
+            lua_err(
+                &format!("profile '{profile_name}'.action('{action_name}').layer"),
+                e,
+            )
+        })?;
+        let layer_id = match layer_name.as_deref() {
+            None => 0u8,
+            Some(lname) => *layer_ids.get(lname).ok_or_else(|| {
+                ConfigError::Validation(format!(
+                    "profile '{profile_name}': action '{action_name}' references unknown layer '{lname}'"
+                ))
+            })?,
+        };
+
+        let ctx = format!("profile '{profile_name}'.action('{action_name}')");
+        let note: Option<String> = act.get("note").map_err(|e| lua_err(&ctx, e))?;
+        let from_val: Value = act.get("from").map_err(|e| lua_err(&ctx, e))?;
+        let to_val: Value = act.get("to").map_err(|e| lua_err(&ctx, e))?;
+
+        // Check for group-axis shorthand fields directly on `action(...)` (`neg`/`pos` or `x`/`y`).
+        let neg_opt: Option<String> = act.get("neg").map_err(|e| lua_err(&ctx, e))?;
+        let pos_opt: Option<String> = act.get("pos").map_err(|e| lua_err(&ctx, e))?;
+        let x_opt: Option<String> = act.get("x").map_err(|e| lua_err(&ctx, e))?;
+        let y_opt: Option<String> = act.get("y").map_err(|e| lua_err(&ctx, e))?;
+
+        let has_from = !matches!(from_val, Value::Nil)
+            || (neg_opt.is_some() && pos_opt.is_some())
+            || (x_opt.is_some() && y_opt.is_some());
+
+        // No `from` input -> automatically registered as a pending TODO placeholder!
+        if !has_from {
+            let out = match to_val {
+                Value::Table(ref t) if t.get::<bool>("__cpit_target").unwrap_or(false) => {
+                    Some(parse_target_table(&ctx, t)?)
+                }
+                _ => None,
+            };
+            out_placeholders.push(PlaceholderIr {
+                action: action_name,
+                out,
+                note,
+                source: PlaceholderSourceIr::Inventory,
+            });
+            continue;
+        }
+
+        // Resolve `from` inputs.
+        let inputs: Vec<InputSourceIr> = if let (Some(neg), Some(pos)) = (neg_opt, pos_opt) {
+            vec![
+                resolve_qualified_input(profile_name, devices, &neg)?,
+                resolve_qualified_input(profile_name, devices, &pos)?,
+            ]
+        } else if let (Some(x), Some(y)) = (x_opt, y_opt) {
+            vec![
+                resolve_qualified_input(profile_name, devices, &x)?,
+                resolve_qualified_input(profile_name, devices, &y)?,
+            ]
+        } else {
+            match from_val {
+                Value::String(s) => {
+                    let spec_str = s.to_str().map_err(|e| lua_err(&ctx, e))?;
+                    vec![resolve_qualified_input(profile_name, devices, &spec_str)?]
+                }
+                Value::Table(list) => {
+                    let mut out_in = Vec::new();
+                    for s in list.sequence_values::<String>() {
+                        let spec_str = s.map_err(|e| lua_err(&ctx, e))?;
+                        out_in.push(resolve_qualified_input(profile_name, devices, &spec_str)?);
+                    }
+                    if out_in.is_empty() {
+                        return Err(ConfigError::Validation(format!(
+                            "{ctx}: `from` list must not be empty"
+                        )));
+                    }
+                    out_in
+                }
+                _ => {
+                    return Err(ConfigError::Validation(format!(
+                        "{ctx}: `from` must be a '<device>.<input>' string or list of strings"
+                    )));
+                }
+            }
+        };
+
+        // Parse `to`: bare OutputTarget (shorthand btn_to_btn), translator constructor, or list of translators.
+        let to_tbl = match to_val {
+            Value::Table(t) => t,
+            _ => {
+                return Err(ConfigError::Validation(format!(
+                    "{ctx}: `to` must be an output target, translator, or list of translators"
+                )));
+            }
+        };
+
+        if to_tbl.get::<bool>("__cpit_target").unwrap_or(false) {
+            let out = parse_target_table(&ctx, &to_tbl)?;
+            for input in inputs {
+                out_mappings.push(MappingIr {
+                    layer_id,
+                    inputs: vec![input],
+                    spec: TranslatorSpec::BtnToBtn { out },
+                });
+            }
+        } else if let Some(kind) = to_tbl
+            .get::<Option<String>>("__cpit_translator")
+            .ok()
+            .flatten()
+        {
+            let spec = parse_translator_spec(profile_name, &to_tbl, layer_ids)?;
+            let is_group = matches!(kind.as_str(), "chord" | "combined_axis" | "thumbstick");
+            if is_group {
+                out_mappings.push(MappingIr {
+                    layer_id,
+                    inputs,
+                    spec,
+                });
+            } else {
+                for input in inputs {
+                    out_mappings.push(MappingIr {
+                        layer_id,
+                        inputs: vec![input],
+                        spec: spec.clone(),
+                    });
+                }
+            }
+        } else {
+            // List of translators bound to the same input(s).
+            let mut found_any = false;
+            for item in to_tbl.sequence_values::<Table>() {
+                let t = item.map_err(|e| lua_err(&ctx, e))?;
+                let spec = parse_translator_spec(profile_name, &t, layer_ids)?;
+                for input in &inputs {
+                    out_mappings.push(MappingIr {
+                        layer_id,
+                        inputs: vec![input.clone()],
+                        spec: spec.clone(),
+                    });
+                }
+                found_any = true;
+            }
+            if !found_any {
+                return Err(ConfigError::Validation(format!(
+                    "{ctx}: `to` is not a valid target or translator"
+                )));
             }
         }
     }

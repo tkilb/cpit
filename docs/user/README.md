@@ -84,6 +84,23 @@ return {
 }
 ```
 
+### Action-First Declarative Style (`actions = { action(...), ... }`)
+You can also organize a profile by **what each action does** instead of by device. Omitting `from` automatically registers the action as a `todo` placeholder (in file order), and bare targets (`to = key("KEY_ENTER")`) imply `btn_to_btn`:
+
+```lua
+return {
+  steam_app_id = 2168680,
+  virtual_devices = { joystick = true, keyboard = true },
+  actions = {
+    action("Target Select",   { from = "vkb_right.p1",  to = key("KEY_ENTER") }),
+    action("Fire Single",     { from = "vkb_right.t1a", to = pulse({ out = key("KEY_SPACE"), duration_ms = 50 }) }),
+    action("Activate Brake",  { from = { "orion2.t2_down", "orion2.t3_forward" }, to = key("KEY_B") }),
+    action("Yaw Rudder",      { neg = "tlcm.left", pos = "tlcm.right", to = combined_axis({ out = joy_axis("ABS_RZ"), invert = true }) }),
+    action("Toggle Radar",    {                         to = key("KEY_R"), note = "put on base" }), -- automatic TODO!
+  },
+}
+```
+
 ### Lua DSL Quick Reference
 - **Output Targets**: `key("KEY_*")`, `mouse_btn("BTN_*")`, `mouse_rel("REL_*")`, `joy_btn(1..56 | "BTN_*")`, `joy_axis("ABS_*")`, `gamepad_btn("A" | "BTN_*")`, `gamepad_axis("ABS_*")`.
 - **Translators**: `btn_to_btn`, `btn_to_axis`, `btn_to_rel`, `axis_to_axis`, `axis_to_btn`, `axis_to_rel`, `pedal_to_btn`, `pedal_to_numpad`, `toggle`, `pulse`, `multi`, `chord`, `combined_axis`, `thumbstick`, `layer` / `shift`.
