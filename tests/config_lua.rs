@@ -624,9 +624,10 @@ fn declarative_actions_dsl_supports_bindings_layers_groups_and_auto_todos() {
           from = "vkb_stick.ABS_X",
           to = axis_to_axis({ out = joy_axis("ABS_X"), curve = 3.0 }),
         }),
-        -- Omitting `from` automatically becomes a TODO placeholder (preserving file order!)
+        -- Omitting `from` OR omitting `to` automatically becomes an incomplete mapping (preserving file order!)
         action("Toggle Radar", { to = key("KEY_R"), note = "assign to base switch" }),
         action("Night Vision", { to = key("KEY_N") }),
+        map("Reserved Thumb Button", { from = "vkb_stick.BTN_THUMB2" }),
       },
     }
     "#;
@@ -698,12 +699,13 @@ fn declarative_actions_dsl_supports_bindings_layers_groups_and_auto_todos() {
     );
     assert!((out.as_slice()[0].value - 4096).abs() <= 16);
 
-    // 4. Omitted `from` actions become ordered TODO placeholders.
-    assert_eq!(compiled.todo_count(), 2);
+    // 4. Omitted `from` or omitted `to` entries become ordered incomplete mappings.
+    assert_eq!(compiled.todo_count(), 3);
     assert_eq!(compiled.placeholders()[0].action, "Toggle Radar");
     assert_eq!(
         compiled.placeholders()[0].note.as_deref(),
         Some("assign to base switch")
     );
     assert_eq!(compiled.placeholders()[1].action, "Night Vision");
+    assert_eq!(compiled.placeholders()[2].action, "Reserved Thumb Button");
 }

@@ -36,7 +36,7 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
             return None;
         }
         let mut out = format!(
-            "[TODO] profile '{}' has {} unmapped action(s):\n",
+            "[INCOMPLETE] profile '{}' has {} incomplete mapping(s):\n",
             self.active_profile.name,
             todos.len()
         );

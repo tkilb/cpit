@@ -130,4 +130,5 @@ cpit launch --no-revert -- %command%
 | `cpit grab [device]` | Re-acquire `EVIOCGRAB` and resume routing inputs |
 | `cpit status` | Show active profile, virtual devices, physical device grab states, and pending `todo` placeholders |
 | `cpit todo [profile]` | List all unmapped `todo(...)` placeholders across one or all profiles |
+| `cpit check [profile]` | Validate Lua syntax, device/alias references, and dry-run compile all (or one) profile |
 | `cpit stop` | Cleanly shut down the daemon |

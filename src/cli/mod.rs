@@ -71,8 +71,12 @@ pub enum Commands {
     /// Show daemon status, active profile, virtual devices, physical device states, and pending TODOs.
     Status,
 
-    /// List all unmapped `todo(...)` placeholders across one or all profiles.
+    /// List all incomplete mappings / unmapped placeholders across one or all profiles.
+    #[command(visible_alias = "incomplete")]
     Todo { profile: Option<String> },
+
+    /// Validate Lua configs and dry-run compile all (or one named) profile.
+    Check { profile: Option<String> },
 
     /// Cleanly shut down the running daemon.
     Stop,
@@ -147,6 +151,16 @@ pub fn execute(cli: Cli) -> i32 {
                 1
             }
         },
+        Commands::Check { profile } => match run_check(&config_dir, profile.as_deref()) {
+            Ok(output) => {
+                print!("{output}");
+                0
+            }
+            Err(e) => {
+                eprintln!("[cpit] check failed: {e}");
+                1
+            }
+        },
         Commands::Stop => send_simple(&socket_path, &IpcRequest::Stop),
     }
 }
@@ -206,7 +220,7 @@ pub fn format_status(status: &DaemonStatus) -> String {
 
     if !status.pending_todos.is_empty() {
         out.push_str(&format!(
-            "[TODO] {} unmapped action(s):\n",
+            "[INCOMPLETE] {} incomplete mapping(s):\n",
             status.pending_todos.len()
         ));
         for todo in &status.pending_todos {
@@ -241,7 +255,7 @@ pub fn run_todo(config_dir: &Path, profile_filter: Option<&str>) -> Result<Strin
             continue;
         }
         out.push_str(&format!(
-            "[TODO] profile '{}' ({} unmapped):\n",
+            "[INCOMPLETE] profile '{}' ({} incomplete mapping(s)):\n",
             p.name,
             p.placeholders.len()
         ));
@@ -256,7 +270,35 @@ pub fn run_todo(config_dir: &Path, profile_filter: Option<&str>) -> Result<Strin
     }
 
     if total == 0 {
-        out.push_str("No pending TODO placeholders.\n");
+        out.push_str("No incomplete mappings.\n");
+    }
+
+    Ok(out)
+}
+
+pub fn run_check(config_dir: &Path, profile_filter: Option<&str>) -> Result<String, String> {
+    let cfg = ConfigSet::load_from_dir(config_dir).map_err(|e| e.to_string())?;
+    let mut out = String::new();
+
+    match profile_filter {
+        Some(name) => {
+            let compiled = cfg.compile_profile(name).map_err(|e| e.to_string())?;
+            out.push_str(&format!(
+                "OK: profile '{}' compiled cleanly ({} device(s), {} incomplete mapping(s))\n",
+                compiled.name,
+                compiled.devices().len(),
+                compiled.todo_count()
+            ));
+        }
+        None => {
+            let total_todos: usize = cfg.profiles().values().map(|p| p.placeholders.len()).sum();
+            out.push_str(&format!(
+                "OK: {} device(s), {} profile(s) validated and compiled cleanly ({} incomplete mapping(s))\n",
+                cfg.devices().len(),
+                cfg.profiles().len(),
+                total_todos
+            ));
+        }
     }
 
     Ok(out)

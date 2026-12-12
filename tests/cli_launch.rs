@@ -208,7 +208,26 @@ fn cli_launch_autostarts_daemon_reverts_on_exit_and_supports_no_revert_and_todo(
     assert!(status_kept.status.success());
     assert!(String::from_utf8_lossy(&status_kept.stdout).contains("Profile: mw5"));
 
-    // 4. `cpit stop` cleanly shuts down the daemon.
+    // 4. `cpit check` validates all configs (and `cpit check mw5` validates a single profile).
+    let check_all = Command::new(bin)
+        .args(["--config-dir", cfg_dir.to_str().unwrap(), "check"])
+        .output()
+        .unwrap();
+    assert!(check_all.status.success());
+    assert!(String::from_utf8_lossy(&check_all.stdout).contains("OK: 1 device(s), 1 profile(s)"));
+
+    let check_missing = Command::new(bin)
+        .args([
+            "--config-dir",
+            cfg_dir.to_str().unwrap(),
+            "check",
+            "does_not_exist",
+        ])
+        .output()
+        .unwrap();
+    assert!(!check_missing.status.success());
+
+    // 5. `cpit stop` cleanly shuts down the daemon.
     let stop_out = Command::new(bin)
         .args(["--socket", sock.to_str().unwrap(), "stop"])
         .output()

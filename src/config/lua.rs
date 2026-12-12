@@ -939,6 +939,25 @@ fn parse_actions_list(
             }
         };
 
+        // Missing `to` (with `from` provided) -> incomplete mapping on that physical input (zero hot-path cost).
+        if matches!(to_val, Value::Nil) {
+            for input in inputs {
+                let input_label = format!("0x{:02x}:{}", input.ev_type, input.code);
+                out_placeholders.push(PlaceholderIr {
+                    action: action_name.clone(),
+                    out: None,
+                    note: note.clone(),
+                    source: PlaceholderSourceIr::Inline {
+                        layer_id,
+                        layer_name: layer_name.clone(),
+                        input,
+                        input_label,
+                    },
+                });
+            }
+            continue;
+        }
+
         // Parse `to`: bare OutputTarget (shorthand btn_to_btn), translator constructor, or list of translators.
         let to_tbl = match to_val {
             Value::Table(t) => t,
