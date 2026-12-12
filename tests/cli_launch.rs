@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use cpit::cli::launch::resolve_steam_app_id;
+use cpit::cli::launch::{build_sdl_ignore_devices, resolve_steam_app_id};
+use cpit::config::ConfigSet;
 
 fn unique_temp_dir(prefix: &str) -> PathBuf {
     let nanos = SystemTime::now()
@@ -39,6 +40,54 @@ fn resolves_steam_app_id_from_args_and_env() {
     // Returns None when neither is valid.
     assert_eq!(resolve_steam_app_id(&plain_args, None), None);
     assert_eq!(resolve_steam_app_id(&plain_args, Some("not_a_num")), None);
+}
+
+#[test]
+fn builds_sdl_ignore_devices_for_grabbed_devices_and_preserves_existing() {
+    let cfg = ConfigSet::load_from_sources(
+        &[
+            (
+                "vkb",
+                "return { match = { vendor = 0x231d, product = 0x0200 }, grab = true }",
+            ),
+            (
+                "orion2",
+                "return { match = { vendor = 0x4098, product = 0xbe62 }, grab = true }",
+            ),
+            (
+                "passive_kb",
+                "return { match = { vendor = 0xbeeb, product = 0x0002 }, grab = false }",
+            ),
+        ],
+        &[(
+            "sim",
+            r#"
+            return {
+              devices = {
+                orion2 = { grab = false },
+              },
+              mappings = {
+                vkb        = { BTN_TRIGGER = btn_to_btn(key("KEY_SPACE")) },
+                orion2     = { BTN_TRIGGER = btn_to_btn(key("KEY_E")) },
+                passive_kb = { KEY_F1      = btn_to_btn(key("KEY_F2")) },
+              },
+            }
+            "#,
+        )],
+    )
+    .unwrap();
+    let prof = cfg.profile("sim").unwrap();
+
+    // Only `vkb` has effective grab = true (`orion2` overridden false, `passive_kb` false).
+    assert_eq!(
+        build_sdl_ignore_devices(&cfg, prof, None),
+        Some("0x231d/0x0200".into())
+    );
+    // Preserves pre-existing entries without duplicating.
+    assert_eq!(
+        build_sdl_ignore_devices(&cfg, prof, Some("0x1111/0x2222,0x231d/0x0200")),
+        Some("0x1111/0x2222,0x231d/0x0200".into())
+    );
 }
 
 #[test]

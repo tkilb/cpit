@@ -1,11 +1,13 @@
 //! Steam `AppId` resolution, daemon auto-start, and passthrough game launch (`cpit launch`).
 
+use std::collections::BTreeSet;
 use std::io;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::config::ir::ProfileConfigIr;
 use crate::config::ConfigSet;
 use crate::io::ipc::IpcClient;
 use crate::protocol::{IpcRequest, IpcResponse};
@@ -157,8 +159,21 @@ pub fn run_launch(
         false
     };
 
-    let status = Command::new(&command[0])
-        .args(&command[1..])
+    let mut child_cmd = Command::new(&command[0]);
+    child_cmd.args(&command[1..]);
+
+    if let Some(ref profile_name) = target_profile {
+        if let Some(profile_ir) = config.profile(profile_name) {
+            let existing = std::env::var("SDL_GAMECONTROLLER_IGNORE_DEVICES").ok();
+            if let Some(ignore_val) =
+                build_sdl_ignore_devices(&config, profile_ir, existing.as_deref())
+            {
+                child_cmd.env("SDL_GAMECONTROLLER_IGNORE_DEVICES", ignore_val);
+            }
+        }
+    }
+
+    let status = child_cmd
         .status()
         .map_err(|e| format!("failed to execute '{}': {e}", command[0]))?;
 
@@ -172,4 +187,57 @@ pub fn run_launch(
     }
 
     Ok(status.code().unwrap_or(1))
+}
+
+/// Builds a comma-separated `SDL_GAMECONTROLLER_IGNORE_DEVICES` value (`0xVVVV/0xPPPP`)
+/// for all grabbed physical devices referenced by `profile`, preserving any pre-existing entries.
+pub fn build_sdl_ignore_devices(
+    config: &ConfigSet,
+    profile: &ProfileConfigIr,
+    existing: Option<&str>,
+) -> Option<String> {
+    let mut entries: Vec<String> = Vec::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+
+    if let Some(prev) = existing {
+        for part in prev.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            let owned = part.to_string();
+            if seen.insert(owned.to_ascii_lowercase()) {
+                entries.push(owned);
+            }
+        }
+    }
+
+    let mut device_ids: BTreeSet<&str> = BTreeSet::new();
+    for mapping in &profile.mappings {
+        for input in &mapping.inputs {
+            device_ids.insert(input.device_id.as_str());
+        }
+    }
+
+    for dev_id in device_ids {
+        let Some(dev_cfg) = config.device(dev_id) else {
+            continue;
+        };
+        let effective_grab = profile
+            .device_overrides
+            .get(dev_id)
+            .and_then(|ov| ov.grab)
+            .unwrap_or(dev_cfg.grab);
+        if !effective_grab {
+            continue;
+        }
+        if let (Some(vendor), Some(product)) = (dev_cfg.matcher.vendor, dev_cfg.matcher.product) {
+            let token = format!("0x{vendor:04x}/0x{product:04x}");
+            if seen.insert(token.clone()) {
+                entries.push(token);
+            }
+        }
+    }
+
+    if entries.is_empty() {
+        None
+    } else {
+        Some(entries.join(","))
+    }
 }

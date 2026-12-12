@@ -106,7 +106,7 @@ cpit launch --no-revert -- %command%
 | Command | Description |
 | :--- | :--- |
 | `cpit daemon` | Start the single-instance CPit daemon |
-| `cpit launch [--no-revert] -- %command%` | Auto-start daemon if needed, load matching Steam App ID profile, run game, revert to `idle` on exit |
+| `cpit launch [--no-revert] -- %command%` | Auto-start daemon if needed, load matching Steam App ID profile, inject `SDL_GAMECONTROLLER_IGNORE_DEVICES` for grabbed devices, run game, revert to `idle` on exit |
 | `cpit profile <name>` | Switch active profile manually (use `idle` to release everything) |
 | `cpit reload` | Manually hot-reload the active profile (also triggered automatically on file save) |
 | `cpit release [device]` | Release `EVIOCGRAB` on all or one physical device mid-game while keeping Virtual Devices alive |
