@@ -397,6 +397,7 @@ pub fn parse_gamepad_btn_name(name: &str) -> Option<u16> {
 }
 
 /// Parses a Linux `ABS_*` event name (or raw `ABS(<code_dec_or_hex>)`) into its `EV_ABS` code.
+/// Used for physical device inputs and calibration (accepts any Linux `ABS_*` axis).
 pub fn parse_abs_name(name: &str) -> Option<u16> {
     if let Some(code) = parse_raw_code(name, "ABS(", ABS_MAX) {
         return Some(code);
@@ -421,6 +422,44 @@ pub fn parse_abs_name(name: &str) -> Option<u16> {
         "ABS_HAT2Y" => ABS_HAT2Y,
         "ABS_HAT3X" => ABS_HAT3X,
         "ABS_HAT3Y" => ABS_HAT3Y,
+        _ => return None,
+    })
+}
+
+/// Parses a Windows DirectInput-compatible virtual joystick axis name (`CPit V-Joystick`):
+/// 8 analog axes (`ABS_X`, `ABS_Y`, `ABS_Z`, `ABS_RX`, `ABS_RY`, `ABS_RZ`, `ABS_THROTTLE`,
+/// `ABS_RUDDER`) plus 2 POV hats (`ABS_HAT0X`, `ABS_HAT0Y`, `ABS_HAT1X`, `ABS_HAT1Y`).
+pub fn parse_vjoy_abs_name(name: &str) -> Option<u16> {
+    Some(match name {
+        "ABS_X" => ABS_X,
+        "ABS_Y" => ABS_Y,
+        "ABS_Z" => ABS_Z,
+        "ABS_RX" => ABS_RX,
+        "ABS_RY" => ABS_RY,
+        "ABS_RZ" => ABS_RZ,
+        "ABS_THROTTLE" => ABS_THROTTLE,
+        "ABS_RUDDER" => ABS_RUDDER,
+        "ABS_HAT0X" => ABS_HAT0X,
+        "ABS_HAT0Y" => ABS_HAT0Y,
+        "ABS_HAT1X" => ABS_HAT1X,
+        "ABS_HAT1Y" => ABS_HAT1Y,
+        _ => return None,
+    })
+}
+
+/// Parses a Windows XInput-compatible virtual gamepad axis name (`CPit V-Gamepad`):
+/// 6 analog axes (`ABS_X`, `ABS_Y`, `ABS_Z`, `ABS_RX`, `ABS_RY`, `ABS_RZ`) plus
+/// D-pad hat (`ABS_HAT0X`, `ABS_HAT0Y`).
+pub fn parse_vgamepad_abs_name(name: &str) -> Option<u16> {
+    Some(match name {
+        "ABS_X" => ABS_X,
+        "ABS_Y" => ABS_Y,
+        "ABS_Z" => ABS_Z,
+        "ABS_RX" => ABS_RX,
+        "ABS_RY" => ABS_RY,
+        "ABS_RZ" => ABS_RZ,
+        "ABS_HAT0X" => ABS_HAT0X,
+        "ABS_HAT0Y" => ABS_HAT0Y,
         _ => return None,
     })
 }

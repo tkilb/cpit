@@ -15,7 +15,8 @@ use crate::config::ir::{
 use crate::config::validate::ConfigError;
 use crate::event_codes::{
     joy_btn_index_to_code, parse_abs_name, parse_event_name, parse_gamepad_btn_name,
-    parse_key_name, parse_rel_name, EV_ABS, EV_KEY, EV_REL,
+    parse_key_name, parse_rel_name, parse_vgamepad_abs_name, parse_vjoy_abs_name, EV_ABS, EV_KEY,
+    EV_REL,
 };
 use crate::translators::axis::{BandMode, PedalBand, ThresholdDirection};
 use crate::translators::curve::CurveSpec;
@@ -725,8 +726,10 @@ pub fn parse_target_str(ctx: &str, s: &str) -> Result<OutputTarget, ConfigError>
             Ok(OutputTarget::new(VirtualDeviceKind::VJoystick, EV_KEY, code))
         }
         "joy_axis" => {
-            let code = parse_abs_name(val).ok_or_else(|| {
-                ConfigError::Validation(format!("{ctx}: unknown joystick axis name '{val}'"))
+            let code = parse_vjoy_abs_name(val).ok_or_else(|| {
+                ConfigError::Validation(format!(
+                    "{ctx}: unsupported joystick axis '{val}' (Windows DirectInput supports ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ, ABS_THROTTLE, ABS_RUDDER, ABS_HAT0X/Y, ABS_HAT1X/Y)"
+                ))
             })?;
             Ok(OutputTarget::new(VirtualDeviceKind::VJoystick, EV_ABS, code))
         }
@@ -737,8 +740,10 @@ pub fn parse_target_str(ctx: &str, s: &str) -> Result<OutputTarget, ConfigError>
             Ok(OutputTarget::new(VirtualDeviceKind::VGamepad, EV_KEY, code))
         }
         "gamepad_axis" => {
-            let code = parse_abs_name(val).ok_or_else(|| {
-                ConfigError::Validation(format!("{ctx}: unknown gamepad axis name '{val}'"))
+            let code = parse_vgamepad_abs_name(val).ok_or_else(|| {
+                ConfigError::Validation(format!(
+                    "{ctx}: unsupported gamepad axis '{val}' (Windows XInput supports ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ, ABS_HAT0X, ABS_HAT0Y)"
+                ))
             })?;
             Ok(OutputTarget::new(VirtualDeviceKind::VGamepad, EV_ABS, code))
         }

@@ -46,7 +46,7 @@ Verified with `tests/hot_path_zero_alloc.rs` (**0 heap allocations** across 8,00
 CPit supports four `uinput` device types:
 - `CPit V-Keyboard`
 - `CPit V-Mouse`
-- `CPit V-Joystick` (11 analog axes, 2 hats, 56 buttons)
+- `CPit V-Joystick` (8 Windows DirectInput analog axes, 2 hats, 56 buttons)
 - `CPit V-Gamepad` (Xbox 360 / `xpad` mimic)
 
 When switching profiles:

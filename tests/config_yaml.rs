@@ -362,6 +362,28 @@ fn validates_unknown_devices_events_aliases_layers_and_curves() {
     )
     .unwrap_err();
     assert!(matches!(bad_dz, ConfigError::Compile { .. }));
+
+    // Non-Windows virtual axes are rejected on joy_axis and gamepad_axis,
+    // while physical devices may still read Linux-specific input axes like ABS_WHEEL.
+    let bad_joy_axis = ConfigSet::load_from_sources(
+        &[("dev", "{}\n")],
+        &[(
+            "p",
+            "maps:\n  - { from: dev.ABS_WHEEL, to: { axis_to_axis: { out: joy_axis:ABS_WHEEL } } }\n",
+        )],
+    )
+    .unwrap_err();
+    assert!(bad_joy_axis.to_string().contains("ABS_WHEEL"));
+
+    let bad_pad_axis = ConfigSet::load_from_sources(
+        &[("dev", "{}\n")],
+        &[(
+            "p",
+            "maps:\n  - { from: dev.ABS_X, to: { axis_to_axis: { out: gamepad_axis:ABS_THROTTLE } } }\n",
+        )],
+    )
+    .unwrap_err();
+    assert!(bad_pad_axis.to_string().contains("ABS_THROTTLE"));
 }
 
 #[test]
