@@ -1,6 +1,6 @@
 # CPit User Guide
 
-> **Status**: Drafted ahead of Phase 1 implementation; will be expanded as each phase lands.
+> **Sample Configs**: Ready-to-copy templates live in `examples/config/` (`devices/g920.lua`, `devices/vkb_gladiator.lua`, `profiles/mw5.lua`, `profiles/gamepad_template.lua`).
 
 ## Configuration Layout (`~/.config/cpit/`)
 

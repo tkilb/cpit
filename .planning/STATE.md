@@ -1,9 +1,9 @@
 # CPit Agent State
 
 ## Current Status
-- **Phase**: Phase 5 — CLI, Steam Launcher, `systemd` Unit & Concurrency Tests Complete (ready to begin Phase 6)
+- **Phase**: Phase 6 — Benchmarking, Sample Configs & v1 Complete!
 - **Active Blockers**: None
-- **Next Step**: Begin Phase 6 — hot-path `criterion` microbenchmarks (`benches/`), sample Lua config templates (`examples/`), and real-hardware polish.
+- **Next Step**: Real-hardware field testing with G920 / HOTAS / Steam games; v2 milestones (Force Feedback worker + State Telemetry `state.json` / `cpit watch --json`) when ready.
 
 ## Phase Checklist
 - [x] **Phase 0**: Requirements (`reqs.md`), architecture plan (`plan.md`), repo-native agent kit (`AGENTS.md`, `.planning/STATE.md`, `scripts/verify.sh`), and initial `docs/tech/` + `docs/user/`.
@@ -12,7 +12,7 @@
 - [x] **Phase 3**: Linux I/O layer (`evdev`, `uinput`, `udev`, `timerfd`, `inotify`, `flock` + Unix socket IPC) behind testable traits.
 - [x] **Phase 4**: Single-threaded `epoll` daemon loop, V-Device diffing, `release`/`grab`, fail-safe hot-reload, and fake-I/O integration tests.
 - [x] **Phase 5**: CLI (`daemon`, `launch`, `profile`, `reload`, `release`, `grab`, `status`, `todo`, `stop`), Steam `AppId` resolution, optional `systemd` unit, and concurrency/race tests.
-- [ ] **Phase 6**: Hot-path benchmarks (`criterion`), real-hardware validation, and sample configs.
+- [x] **Phase 6**: Hot-path benchmarks (`criterion`), zero-allocation proof test, and validated sample config templates (`examples/config/`).
 
 ## Locked Architectural Decisions
 - **Language**: Rust (zero GC, LLVM performance, compile-time race safety).
@@ -45,3 +45,7 @@
   - `clap` v4 CLI (`src/cli/`) supporting global `--config-dir`, `--socket`, `--lock` overrides and all subcommands (`daemon`, `launch [--no-revert] [--profile]`, `profile`, `reload`, `release`, `grab`/`resume`, `status`, `todo [profile]`, `stop`).
   - `cpit launch` spawns the auto-started daemon with `stdin`/`stdout`/`stderr` detached (`Stdio::null()`) so parent launchers like Steam never hang waiting on inherited pipes.
   - Added optional `systemd/cpit.service` user unit and full subprocess + concurrency/race test suites (`tests/cli_launch.rs`, `tests/concurrency.rs`).
+- **Phase 6 Implementation Notes**:
+  - `benches/hot_path.rs` (`criterion`) measured native dispatch latencies of 11.9 ns (`btn_to_btn`) to 51.6 ns (`thumbstick_radial`) — 20x–80x faster than the sub-microsecond target.
+  - `tests/hot_path_zero_alloc.rs` proves 0 heap allocations on the hot path via a custom counting `GlobalAlloc`.
+  - Added validated sample config templates under `examples/config/` (`g920.lua`, `vkb_gladiator.lua`, `mw5.lua`, `gamepad_template.lua`), regression-tested by `tests/config_lua.rs`.

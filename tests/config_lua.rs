@@ -463,3 +463,13 @@ fn supports_inline_and_inventory_todo_placeholders_with_zero_hot_path_cost() {
     .unwrap_err();
     assert!(empty_err.to_string().contains("must not be empty"));
 }
+
+#[test]
+fn example_config_templates_validate_and_compile_cleanly() {
+    let examples_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/config");
+    let cfg = ConfigSet::load_from_dir(&examples_dir)
+        .expect("examples/config sample templates must always validate cleanly");
+    assert!(cfg.profile("mw5").is_some());
+    assert!(cfg.profile("gamepad_template").is_some());
+    assert_eq!(cfg.compile_profile("mw5").unwrap().todo_count(), 4);
+}
