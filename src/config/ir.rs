@@ -176,6 +176,50 @@ pub struct MappingIr {
     pub spec: TranslatorSpec,
 }
 
+/// Where a `todo(...)` placeholder was declared inside a profile.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PlaceholderSourceIr {
+    /// Declared inline on a specific physical device input (base or named layer).
+    Inline {
+        layer_id: u8,
+        layer_name: Option<String>,
+        input: InputSourceIr,
+        input_label: String,
+    },
+    /// Declared in the profile's top-level `unmapped = { ... }` action inventory.
+    Inventory,
+}
+
+/// An unmapped game action placeholder (`todo(...)`) kept as cold-path metadata.
+///
+/// Placeholders have zero hot-path overhead and are surfaced on profile
+/// load/reload, `cpit status`, and `cpit todo [profile]`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlaceholderIr {
+    pub action: String,
+    pub out: Option<OutputTarget>,
+    pub note: Option<String>,
+    pub source: PlaceholderSourceIr,
+}
+
+impl PlaceholderIr {
+    /// Formats a human-readable location label for CLI/status output.
+    pub fn location_label(&self) -> String {
+        match &self.source {
+            PlaceholderSourceIr::Inventory => "unmapped".to_string(),
+            PlaceholderSourceIr::Inline {
+                layer_name,
+                input,
+                input_label,
+                ..
+            } => match layer_name {
+                Some(layer) => format!("layers.{layer}.{}.{input_label}", input.device_id),
+                None => format!("{}.{input_label}", input.device_id),
+            },
+        }
+    }
+}
+
 /// Profile configuration IR (`~/.config/cpit/profiles/<name>.lua`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProfileConfigIr {
@@ -184,6 +228,7 @@ pub struct ProfileConfigIr {
     pub virtual_devices: VirtualDevicesConfig,
     pub device_overrides: BTreeMap<String, DeviceOverrideIr>,
     pub mappings: Vec<MappingIr>,
+    pub placeholders: Vec<PlaceholderIr>,
 }
 
 impl ProfileConfigIr {
@@ -194,6 +239,7 @@ impl ProfileConfigIr {
             virtual_devices: VirtualDevicesConfig::default(),
             device_overrides: BTreeMap::new(),
             mappings: Vec::new(),
+            placeholders: Vec::new(),
         }
     }
 }

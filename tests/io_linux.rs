@@ -213,6 +213,7 @@ fn unix_socket_ipc_round_trip_frames() {
                         id: "g920".into(),
                         state: PhysicalDeviceState::Grabbed,
                     }],
+                    pending_todos: Vec::new(),
                 }),
                 other => IpcResponse::Error {
                     message: format!("unexpected: {other:?}"),

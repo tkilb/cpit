@@ -11,7 +11,7 @@ use mlua::{Lua, LuaOptions, StdLib, Table, Value};
 use crate::compiler::MAX_LAYERS;
 use crate::config::ir::{
     AxisCalibrationIr, DeviceConfigIr, DeviceMatchIr, DeviceOverrideIr, InputSourceIr, MappingIr,
-    ProfileConfigIr, TranslatorSpec,
+    PlaceholderIr, PlaceholderSourceIr, ProfileConfigIr, TranslatorSpec,
 };
 use crate::config::validate::ConfigError;
 use crate::event_codes::{
@@ -199,6 +199,29 @@ fn register_dsl(lua: &Lua) -> mlua::Result<()> {
     };
     g.set("layer", lua.create_function(layer_fn)?)?;
     g.set("shift", lua.create_function(layer_fn)?)?;
+
+    // `todo("action")`, `todo("action", { out = ..., note = ... })`, or `todo({ action = ... })`.
+    g.set(
+        "todo",
+        lua.create_function(|lua, (first, second): (Value, Option<Table>)| match first {
+            Value::String(action) => {
+                let tbl = match second {
+                    Some(opts) => opts,
+                    None => lua.create_table()?,
+                };
+                tbl.set("__cpit_placeholder", true)?;
+                tbl.set("action", action)?;
+                Ok(tbl)
+            }
+            Value::Table(tbl) => {
+                tbl.set("__cpit_placeholder", true)?;
+                Ok(tbl)
+            }
+            _ => Err(mlua::Error::runtime(
+                "todo expects an action string or table { action = ..., out = ..., note = ... }",
+            )),
+        })?,
+    )?;
 
     Ok(())
 }
@@ -462,10 +485,12 @@ pub fn load_profile_from_str(
         parse_device_mappings_table(
             name,
             0,
+            None,
             &mappings_tbl,
             devices,
             &layer_ids,
             &mut profile.mappings,
+            &mut profile.placeholders,
         )?;
     }
 
@@ -478,24 +503,68 @@ pub fn load_profile_from_str(
             parse_device_mappings_table(
                 name,
                 *layer_id,
+                Some(layer_name.as_str()),
                 &layer_mappings,
                 devices,
                 &layer_ids,
                 &mut profile.mappings,
+                &mut profile.placeholders,
             )?;
+        }
+    }
+
+    // Parse profile-level `unmapped = { todo(...), ... }` action inventory
+    if let Some(unmapped_tbl) = tbl
+        .get::<Option<Table>>("unmapped")
+        .map_err(|e| lua_err(&format!("profile '{name}'.unmapped"), e))?
+    {
+        for item in unmapped_tbl.sequence_values::<Value>() {
+            let val = item.map_err(|e| lua_err(&format!("profile '{name}'.unmapped"), e))?;
+            let placeholder = match val {
+                Value::String(s) => {
+                    let action = s
+                        .to_str()
+                        .map_err(|e| lua_err(&format!("profile '{name}'.unmapped"), e))?
+                        .trim()
+                        .to_string();
+                    if action.is_empty() {
+                        return Err(ConfigError::Validation(format!(
+                            "profile '{name}'.unmapped: placeholder action must not be empty"
+                        )));
+                    }
+                    PlaceholderIr {
+                        action,
+                        out: None,
+                        note: None,
+                        source: PlaceholderSourceIr::Inventory,
+                    }
+                }
+                Value::Table(t) => {
+                    parse_placeholder_table(name, &t, PlaceholderSourceIr::Inventory)?
+                }
+                _ => {
+                    return Err(ConfigError::Validation(format!(
+                        "profile '{name}'.unmapped: entries must be todo(...) or action strings"
+                    )));
+                }
+            };
+            profile.placeholders.push(placeholder);
         }
     }
 
     Ok(profile)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn parse_device_mappings_table(
     profile_name: &str,
     layer_id: u8,
+    layer_name: Option<&str>,
     mappings_tbl: &Table,
     devices: &BTreeMap<String, DeviceConfigIr>,
     layer_ids: &BTreeMap<String, u8>,
     out_mappings: &mut Vec<MappingIr>,
+    out_placeholders: &mut Vec<PlaceholderIr>,
 ) -> Result<(), ConfigError> {
     for pair in mappings_tbl.pairs::<String, Table>() {
         let (device_id, dev_map_tbl) =
@@ -529,7 +598,19 @@ fn parse_device_mappings_table(
                         }
                     };
 
-                    if val_tbl
+                    if val_tbl.get::<bool>("__cpit_placeholder").unwrap_or(false) {
+                        let source = PlaceholderSourceIr::Inline {
+                            layer_id,
+                            layer_name: layer_name.map(str::to_string),
+                            input: input_src,
+                            input_label: input_name,
+                        };
+                        out_placeholders.push(parse_placeholder_table(
+                            profile_name,
+                            &val_tbl,
+                            source,
+                        )?);
+                    } else if val_tbl
                         .get::<Option<String>>("__cpit_translator")
                         .ok()
                         .flatten()
@@ -542,7 +623,7 @@ fn parse_device_mappings_table(
                             spec,
                         });
                     } else {
-                        // List of translators bound to the same input
+                        // List of translators (or inline todo placeholders) bound to the same input
                         let mut found_any = false;
                         for item in val_tbl.sequence_values::<Table>() {
                             let t = item.map_err(|e| {
@@ -551,12 +632,26 @@ fn parse_device_mappings_table(
                                     e,
                                 )
                             })?;
-                            let spec = parse_translator_spec(profile_name, &t, layer_ids)?;
-                            out_mappings.push(MappingIr {
-                                layer_id,
-                                inputs: vec![input_src.clone()],
-                                spec,
-                            });
+                            if t.get::<bool>("__cpit_placeholder").unwrap_or(false) {
+                                let source = PlaceholderSourceIr::Inline {
+                                    layer_id,
+                                    layer_name: layer_name.map(str::to_string),
+                                    input: input_src.clone(),
+                                    input_label: input_name.clone(),
+                                };
+                                out_placeholders.push(parse_placeholder_table(
+                                    profile_name,
+                                    &t,
+                                    source,
+                                )?);
+                            } else {
+                                let spec = parse_translator_spec(profile_name, &t, layer_ids)?;
+                                out_mappings.push(MappingIr {
+                                    layer_id,
+                                    inputs: vec![input_src.clone()],
+                                    spec,
+                                });
+                            }
                             found_any = true;
                         }
                         if !found_any {
@@ -1046,6 +1141,48 @@ fn parse_translator_spec(
             "profile '{profile_name}': unknown translator kind '{other}'"
         ))),
     }
+}
+
+fn parse_placeholder_table(
+    profile_name: &str,
+    tbl: &Table,
+    source: PlaceholderSourceIr,
+) -> Result<PlaceholderIr, ConfigError> {
+    let ctx = format!("profile '{profile_name}'.todo");
+    if !tbl.get::<bool>("__cpit_placeholder").unwrap_or(false) {
+        return Err(ConfigError::Validation(format!(
+            "{ctx}: expected a todo(...) placeholder"
+        )));
+    }
+    let action: String = tbl
+        .get::<String>("action")
+        .map_err(|e| lua_err(&format!("{ctx}.action"), e))?
+        .trim()
+        .to_string();
+    if action.is_empty() {
+        return Err(ConfigError::Validation(format!(
+            "{ctx}: placeholder action must not be empty"
+        )));
+    }
+    let out_tbl: Option<Table> = tbl
+        .get::<Option<Table>>("out")
+        .map_err(|e| lua_err(&format!("{ctx}.out"), e))?
+        .or(tbl
+            .get::<Option<Table>>("default")
+            .map_err(|e| lua_err(&format!("{ctx}.default"), e))?);
+    let out = match out_tbl {
+        Some(t) => Some(parse_target_table(&ctx, &t)?),
+        None => None,
+    };
+    let note: Option<String> = tbl
+        .get::<Option<String>>("note")
+        .map_err(|e| lua_err(&format!("{ctx}.note"), e))?;
+    Ok(PlaceholderIr {
+        action,
+        out,
+        note,
+        source,
+    })
 }
 
 fn lua_err(context: &str, err: mlua::Error) -> ConfigError {

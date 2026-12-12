@@ -4,7 +4,7 @@
 use core::fmt;
 use std::collections::BTreeMap;
 
-use crate::config::ir::{DeviceConfigIr, ProfileConfigIr, TranslatorSpec};
+use crate::config::ir::{DeviceConfigIr, PlaceholderIr, ProfileConfigIr, TranslatorSpec};
 use crate::event_codes::{ABS_COUNT, EV_ABS, EV_KEY, EV_REL, KEY_COUNT, REL_COUNT};
 use crate::translators::axis::{
     AxisToAxis, AxisToBtn, AxisToRel, BandMode, PedalToBtn, PedalToNumpad, MAX_PEDAL_BANDS,
@@ -185,6 +185,8 @@ pub struct CompiledProfile {
     timer_translators: Vec<u16>,
     /// Bitmask of currently active layers. Bit 0 (base layer) is always set.
     active_layers_mask: u16,
+    /// Cold-path inventory of unmapped `todo(...)` placeholders (zero hot-path cost).
+    placeholders: Vec<PlaceholderIr>,
 }
 
 impl CompiledProfile {
@@ -199,7 +201,18 @@ impl CompiledProfile {
             translator_meta: Vec::new(),
             timer_translators: Vec::new(),
             active_layers_mask: 1,
+            placeholders: Vec::new(),
         }
+    }
+
+    #[inline]
+    pub fn placeholders(&self) -> &[PlaceholderIr] {
+        &self.placeholders
+    }
+
+    #[inline]
+    pub fn todo_count(&self) -> usize {
+        self.placeholders.len()
     }
 
     #[inline]
@@ -528,6 +541,7 @@ pub fn compile(
         translator_meta,
         timer_translators,
         active_layers_mask: 1,
+        placeholders: profile.placeholders.clone(),
     })
 }
 

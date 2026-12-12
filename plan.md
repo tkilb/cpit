@@ -103,7 +103,7 @@ cpit/
 - **Tests**: Full integration tests using `tests/fake_io.rs` covering event routing, hotplug connect/disconnect, V-Device diffing, mid-game `release`/`grab`, and fail-safe hot-reload.
 
 ### Phase 5: CLI & Steam Launcher (`cpit launch`)
-- Implement `cpit daemon`, `cpit launch [--no-revert]`, `cpit profile`, `cpit reload`, `cpit release`, `cpit grab`, `cpit status`, and `cpit stop`.
+- Implement `cpit daemon`, `cpit launch [--no-revert]`, `cpit profile`, `cpit reload`, `cpit release`, `cpit grab`, `cpit status`, `cpit todo [profile]`, and `cpit stop`.
 - `cpit launch`:
   - Parse `AppId=<id>` from args and fallback to `SteamAppId` env var.
   - Auto-start `cpit daemon` if not running and wait for socket readiness.

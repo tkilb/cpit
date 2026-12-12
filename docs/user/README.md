@@ -53,7 +53,12 @@ return {
       ABS_X       = axis_to_axis({ out = joy_axis("ABS_X"), deadzone = 0.05, outer_deadzone = 0.95, curve = 2.0 }),
       BTN_TRIGGER = toggle({ name = "fire_lock", out = joy_btn(1) }),
       BTN_PINKIE  = shift("sniper"),
+      BTN_THUMB2  = todo("Override Shutdown", { out = key("KEY_O") }),
     },
+  },
+  unmapped = {
+    todo("Coolant Flush", { out = key("KEY_C"), note = "put on throttle" }),
+    todo("ECM Toggle"),
   },
   layers = {
     sniper = {
@@ -68,6 +73,7 @@ return {
 ### Lua DSL Quick Reference
 - **Output Targets**: `key("KEY_*")`, `mouse_btn("BTN_*")`, `mouse_rel("REL_*")`, `joy_btn(1..56 | "BTN_*")`, `joy_axis("ABS_*")`, `gamepad_btn("A" | "BTN_*")`, `gamepad_axis("ABS_*")`.
 - **Translators**: `btn_to_btn`, `btn_to_axis`, `btn_to_rel`, `axis_to_axis`, `axis_to_btn`, `axis_to_rel`, `pedal_to_btn`, `pedal_to_numpad`, `toggle`, `pulse`, `multi`, `chord`, `thumbstick`, `layer` / `shift`.
+- **Placeholders**: `todo("action")` or `todo("action", { out = key("KEY_O"), note = "..." })` — usable inline on any device input or in a profile's top-level `unmapped = { ... }` inventory (zero runtime cost; highlighted on load and in `cpit status` / `cpit todo`).
 - **Response Curves** (on `axis_to_axis`, `axis_to_rel`, `thumbstick`): `curve = <gamma>` (exponent), `cubic = <0..1>` (S-curve), or `points = { {x, y}, ... }` (symmetric or asymmetric piecewise).
 
 ## Steam Launch Options
@@ -91,5 +97,6 @@ cpit launch --no-revert -- %command%
 | `cpit reload` | Manually hot-reload the active profile (also triggered automatically on file save) |
 | `cpit release [device]` | Release `EVIOCGRAB` on all or one physical device mid-game while keeping Virtual Devices alive |
 | `cpit grab [device]` | Re-acquire `EVIOCGRAB` and resume routing inputs |
-| `cpit status` | Show active profile, virtual devices, and physical device grab states |
+| `cpit status` | Show active profile, virtual devices, physical device grab states, and pending `todo` placeholders |
+| `cpit todo [profile]` | List all unmapped `todo(...)` placeholders across one or all profiles |
 | `cpit stop` | Cleanly shut down the daemon |

@@ -365,3 +365,101 @@ fn validates_unknown_devices_events_aliases_layers_and_curves() {
     .unwrap_err();
     assert!(matches!(bad_dz, ConfigError::Compile { .. }));
 }
+
+#[test]
+fn supports_inline_and_inventory_todo_placeholders_with_zero_hot_path_cost() {
+    let profile_lua = r#"
+    return {
+      virtual_devices = { keyboard = true },
+      mappings = {
+        vkb_stick = {
+          trigger    = btn_to_btn(key("KEY_SPACE")),
+          BTN_THUMB2 = todo("Override Shutdown", { out = key("KEY_O"), note = "move to throttle" }),
+        },
+        g920 = {
+          -- Only a placeholder on g920: g920 should NOT be grabbed or added to hot-path devices!
+          brake = todo("Airbrake"),
+        },
+      },
+      layers = {
+        sniper = {
+          vkb_stick = {
+            BTN_TOP = todo("Thermal Vision"),
+          },
+        },
+      },
+      unmapped = {
+        todo("Coolant Flush", { default = key("KEY_C"), note = "pick thumb button" }),
+        todo({ action = "ECM Toggle", out = key("KEY_J") }),
+        "Center Legs to Torso",
+      },
+    }
+    "#;
+
+    let cfg = ConfigSet::load_from_sources(
+        &[("g920", G920_LUA), ("vkb_stick", VKB_STICK_LUA)],
+        &[("inventory_test", profile_lua)],
+    )
+    .expect("profile with todo placeholders should validate and compile");
+
+    let mut compiled = cfg.compile_profile("inventory_test").unwrap();
+
+    // g920 only had a placeholder, so it is not grabbed / not in compiled hot-path devices.
+    assert!(compiled.device_index("g920").is_none());
+    let stick_idx = compiled.device_index("vkb_stick").unwrap();
+
+    // Pressing the inline todo button produces zero output events (no-op on hot path).
+    let mut out = OutBuf::new();
+    let mut obs = NoopObserver;
+    compiled.handle_event(
+        stick_idx,
+        InputEvent::new(EV_KEY, BTN_THUMB2, 1),
+        0,
+        &mut out,
+        &mut obs,
+    );
+    assert!(out.is_empty());
+
+    // Real binding on the same device still works normally.
+    compiled.handle_event(
+        stick_idx,
+        InputEvent::new(EV_KEY, BTN_TRIGGER, 1),
+        10,
+        &mut out,
+        &mut obs,
+    );
+    assert_eq!(
+        out.as_slice(),
+        &[OutputEvent::new(
+            VirtualDeviceKind::VKeyboard,
+            EV_KEY,
+            KEY_SPACE,
+            1
+        )]
+    );
+
+    // All 6 placeholders (3 inline + 3 inventory) are preserved in cold-path metadata.
+    assert_eq!(compiled.todo_count(), 6);
+    let locations: Vec<(String, String)> = compiled
+        .placeholders()
+        .iter()
+        .map(|p| (p.location_label(), p.action.clone()))
+        .collect();
+    assert!(locations.contains(&("vkb_stick.BTN_THUMB2".into(), "Override Shutdown".into())));
+    assert!(locations.contains(&("g920.brake".into(), "Airbrake".into())));
+    assert!(locations.contains(&(
+        "layers.sniper.vkb_stick.BTN_TOP".into(),
+        "Thermal Vision".into()
+    )));
+    assert!(locations.contains(&("unmapped".into(), "Coolant Flush".into())));
+    assert!(locations.contains(&("unmapped".into(), "ECM Toggle".into())));
+    assert!(locations.contains(&("unmapped".into(), "Center Legs to Torso".into())));
+
+    // Validation rejects empty todo actions.
+    let empty_err = ConfigSet::load_from_sources(
+        &[("vkb_stick", VKB_STICK_LUA)],
+        &[("bad", r#"return { unmapped = { todo("   ") } }"#)],
+    )
+    .unwrap_err();
+    assert!(empty_err.to_string().contains("must not be empty"));
+}

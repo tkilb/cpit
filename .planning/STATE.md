@@ -35,3 +35,5 @@
   - Narrow I/O traits (`EvdevSource`, `UinputSink`, `HotplugMonitor`, `Clock`, `Timer`, `ConfigWatcher`) in `src/io/traits.rs` decouple the daemon from Linux syscalls while exposing `RawFd` for `epoll`.
   - Direct Linux kernel ABI via `libc` (zero `libudev` C link dependency): `evdev` (`EVIOCGRAB`, `O_RDONLY`/`O_RDWR`, `EVIOCGABS`), `uinput` (`UI_DEV_SETUP`/`UI_ABS_SETUP` for all 4 V-Devices + v2 `EV_FF` hook), `/dev/input` `inotify` hotplug monitor, `timerfd`, `inotify` config watcher + `ReloadDebouncer`, `flock` `InstanceLock`, and length-prefixed JSON IPC over Unix socket.
   - `unsafe_code = "deny"` crate-wide with tightly scoped `#[allow(unsafe_code)]` only in low-level Linux syscall modules under `src/io/`.
+- **Action Inventory Placeholders (`todo` / `unmapped`)**:
+  - Added `todo(...)` Lua DSL helper usable inline on any device input (base or named layer) and in profile-level `unmapped = { ... }` inventory lists, compiled into cold-path `CompiledProfile::placeholders()` with zero hot-path overhead and surfaced in `DaemonStatus::pending_todos` (and Phase 5 `cpit todo [profile]`).

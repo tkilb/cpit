@@ -64,7 +64,8 @@ A single `cpit` binary provides daemon, launcher, and control commands over a Un
 - **`cpit reload`**: Manually trigger hot-reload of the active profile.
 - **`cpit release [device]`**: Clears held virtual outputs and releases `EVIOCGRAB` on all (or one named) physical device while keeping the daemon and active Virtual Devices alive for mid-game troubleshooting.
 - **`cpit grab [device]`** (alias `cpit resume`): Re-acquires `EVIOCGRAB` and resumes routing inputs.
-- **`cpit status`**: Reports daemon status, active profile, active virtual devices, and physical device states (`grabbed`, `released`, `disconnected`).
+- **`cpit status`**: Reports daemon status, active profile, active virtual devices, physical device states (`grabbed`, `released`, `disconnected`), and any pending `todo` placeholders.
+- **`cpit todo [profile]`**: Lists all unmapped `todo(...)` placeholders (both inline device inputs and profile-level `unmapped` inventory) so you can audit and finish remapping game actions.
 - **`cpit stop`**: Cleanly shuts down the running daemon.
 
 ### 4. Lua Configuration (`~/.config/cpit/`)
@@ -75,6 +76,9 @@ A single `cpit` binary provides daemon, launcher, and control commands over a Un
 - **`profiles/<name>.lua`**:
   - Optional `steam_app_id` (single ID or list of IDs), `virtual_devices` enable flags, optional per-profile `devices` overrides (e.g., `grab`, `ff_target`), and `mappings` keyed by device `id`.
   - CPit only opens/grabs physical devices referenced by the active profile.
+- **Action Inventory & Placeholders (`todo` / `unmapped`)**:
+  - Profiles support `todo(...)` placeholders both **inline** on physical inputs (e.g., `BTN_THUMB2 = todo("Override Shutdown")`) and in a top-level **`unmapped = { ... }`** inventory list (with optional `out`/`default` target and `note`) so users can catalog all game actions first and bind them later.
+  - Placeholders compile to zero-cost no-ops on the hot path (never grabbing a device that only has placeholders) and stand out prominently in load/reload logs, `cpit status`, and `cpit todo [profile]`.
 - Strict validation on load: unknown device IDs, unknown event names/aliases, invalid ranges, duplicate device IDs, or Lua syntax errors produce clear diagnostics.
 
 ### 5. Built-in Translators (v1)

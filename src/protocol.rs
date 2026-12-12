@@ -36,12 +36,22 @@ pub struct DeviceStatusEntry {
     pub state: PhysicalDeviceState,
 }
 
+/// Summary of a pending `todo(...)` placeholder surfaced in `cpit status`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TodoEntry {
+    pub action: String,
+    pub location: String,
+    pub note: Option<String>,
+}
+
 /// Snapshot returned by `cpit status`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DaemonStatus {
     pub active_profile: String,
     pub virtual_devices: Vec<String>,
     pub physical_devices: Vec<DeviceStatusEntry>,
+    #[serde(default)]
+    pub pending_todos: Vec<TodoEntry>,
 }
 
 /// Response sent from `cpit daemon` back to a CLI client.
