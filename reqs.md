@@ -112,6 +112,20 @@ All axis/pedal/relative translators support `invert = true` overrides:
    - Off-hot-thread non-blocking channel writing an atomic RAM-backed `$XDG_RUNTIME_DIR/cpit/state.json` plus streaming `cpit watch --json` over IPC.
    - v1 includes optional `name` fields on `toggle`/`layer` and an internal `StateObserver` hook.
 
+## Planned Extensions (v3 — Performance Tuning)
+
+1. **Real-Time Scheduling & Memory Locking**:
+   - Configure `CPUSchedulingPolicy=fifo` (or elevated `Nice`) and `MemoryLock=yes` (`mlockall`) in `systemd/cpit.service` (and/or optional daemon startup flags) to prevent scheduler preemption and page faults under heavy game CPU/disk load.
+2. **Eliminate Redundant `EAGAIN` `read()` Syscalls**:
+   - In level-triggered `epoll` event draining (`DaemonState::process_device_events`), break early when `read_count < event_buf.len()` instead of forcing a second `read()` syscall just to observe `WouldBlock`.
+3. **Release Build Profile Tuning**:
+   - Add an explicit `[profile.release]` in `Cargo.toml` (`lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, `strip = true`) for cross-module hot-path inlining and smaller binary/instruction-cache footprint.
+4. **Eliminate Hot-Path Stack Zeroing & Output Demux Copies**:
+   - Replace per-call zero-initialized stack buffers in `LinuxEvdev::read_events` and `LinuxUinput::write_events` with `MaybeUninit` or reusable struct-owned buffers.
+   - Pre-bucket `DaemonState`'s output buffer by `VirtualDeviceKind` (4 fixed buffers) to eliminate the stack `per_dev` demux array zeroing and double-copy in `flush_out_buf()`.
+5. **Structural Ceiling Evaluation (Optional / Trade-Off Gated)**:
+   - Evaluate whether `io_uring` batching or optional `hidraw` bypass is ever justified by real-hardware latency measurements; only adopt if profiling shows measurable end-to-end benefit without compromising CPit's clean `evdev` architecture.
+
 ---
 
 ## Non-Functional Requirements & Considerations

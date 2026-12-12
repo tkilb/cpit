@@ -120,3 +120,12 @@ cpit/
 ## Future Milestones (v2)
 - **Force Feedback & Haptics**: Dedicated FF worker thread reading `UI_FF_UPLOAD` / `UI_FF_ERASE` / `EV_FF` from `V-Joystick` / `V-Gamepad` and forwarding to the profile's `ff_target` device.
 - **State Telemetry**: Wire `StateObserver` to a non-blocking background writer producing `$XDG_RUNTIME_DIR/cpit/state.json` (for MangoHud) and `cpit watch --json` IPC streaming.
+
+## Future Milestones (v3 — Performance Tuning)
+1. **Real-Time Scheduling & Memory Locking**: Add `CPUSchedulingPolicy=fifo` (or `Nice=-10`) and `MemoryLock=yes` (`mlockall`) to `systemd/cpit.service` (plus optional daemon startup configuration) to eliminate p99 scheduling jitter during heavy game load.
+2. **Eliminate Extra `EAGAIN` `read()` Syscalls**: In `src/daemon/state.rs` (`process_device_events`), break out of the drain loop when `read_count < self.event_buf.len()` since `epoll` is level-triggered, cutting `evdev` `read()` syscalls roughly in half.
+3. **Release Build Profile (`Cargo.toml`)**: Add `[profile.release]` with `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, and `strip = true` for cross-module hot-path inlining and smaller binary/RSS footprint.
+4. **Eliminate Hot-Path Stack Zeroing & Demux Copies**:
+   - Replace per-call zero-initialized `[libc::input_event; 64/65]` stack arrays in `src/io/evdev.rs` (`read_events`) and `src/io/uinput.rs` (`write_events`) with `MaybeUninit` or reusable struct-owned buffers.
+   - Pre-bucket `DaemonState`'s output buffer by `VirtualDeviceKind` (4 fixed buffers) to eliminate the stack `per_dev` zeroing and double-copy in `flush_out_buf()`.
+5. **Structural Ceiling Evaluation (Optional / Profile-Gated)**: Benchmark whether `io_uring` syscall batching or a `hidraw` fast path provides any measurable end-to-end gain on real hardware before accepting the complexity trade-off.
