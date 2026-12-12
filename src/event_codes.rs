@@ -217,8 +217,12 @@ pub fn joy_btn_index_to_code(index: u32) -> Option<u16> {
     }
 }
 
-/// Parses a Linux `KEY_*` or `BTN_*` event name into its `EV_KEY` code.
+/// Parses a Linux `KEY_*` or `BTN_*` event name (or raw `KEY(<code_dec_or_hex>)`)
+/// into its `EV_KEY` code.
 pub fn parse_key_name(name: &str) -> Option<u16> {
+    if let Some(code) = parse_raw_code(name, "KEY(", KEY_MAX) {
+        return Some(code);
+    }
     if let Some(rest) = name.strip_prefix("BTN_TRIGGER_HAPPY") {
         if let Ok(n) = rest.parse::<u16>() {
             if (1..=40).contains(&n) {
@@ -392,8 +396,11 @@ pub fn parse_gamepad_btn_name(name: &str) -> Option<u16> {
     }
 }
 
-/// Parses a Linux `ABS_*` event name into its `EV_ABS` code.
+/// Parses a Linux `ABS_*` event name (or raw `ABS(<code_dec_or_hex>)`) into its `EV_ABS` code.
 pub fn parse_abs_name(name: &str) -> Option<u16> {
+    if let Some(code) = parse_raw_code(name, "ABS(", ABS_MAX) {
+        return Some(code);
+    }
     Some(match name {
         "ABS_X" => ABS_X,
         "ABS_Y" => ABS_Y,
@@ -418,8 +425,11 @@ pub fn parse_abs_name(name: &str) -> Option<u16> {
     })
 }
 
-/// Parses a Linux `REL_*` event name into its `EV_REL` code.
+/// Parses a Linux `REL_*` event name (or raw `REL(<code_dec_or_hex>)`) into its `EV_REL` code.
 pub fn parse_rel_name(name: &str) -> Option<u16> {
+    if let Some(code) = parse_raw_code(name, "REL(", REL_MAX) {
+        return Some(code);
+    }
     Some(match name {
         "REL_X" => REL_X,
         "REL_Y" => REL_Y,
@@ -450,4 +460,22 @@ pub fn parse_event_name(name: &str) -> Option<(u16, u16)> {
         return Some((EV_KEY, code));
     }
     None
+}
+
+/// Parses raw numeric event codes like `KEY(300)`, `KEY(0x12c)`, `ABS(16)`, or `REL(0)`.
+fn parse_raw_code(name: &str, prefix: &str, max: usize) -> Option<u16> {
+    let inner = name.strip_prefix(prefix)?.strip_suffix(')')?.trim();
+    let code = if let Some(hex) = inner
+        .strip_prefix("0x")
+        .or_else(|| inner.strip_prefix("0X"))
+    {
+        u16::from_str_radix(hex, 16).ok()?
+    } else {
+        inner.parse::<u16>().ok()?
+    };
+    if (code as usize) <= max {
+        Some(code)
+    } else {
+        None
+    }
 }

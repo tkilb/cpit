@@ -473,3 +473,45 @@ fn example_config_templates_validate_and_compile_cleanly() {
     assert!(cfg.profile("gamepad_template").is_some());
     assert_eq!(cfg.compile_profile("mw5").unwrap().todo_count(), 4);
 }
+
+#[test]
+fn supports_raw_numeric_event_codes_for_unnamed_hotas_buttons() {
+    let dev_lua = r#"
+    return {
+      match = { vendor = 0x231d, product = 0x0200 },
+      aliases = {
+        hat2d = "KEY(300)",
+        hat2l = "KEY(0x12d)",
+        hat0c = "KEY(717)",
+      },
+    }
+    "#;
+    let prof_lua = r#"
+    return {
+      virtual_devices = { joystick = true },
+      mappings = {
+        vkb = {
+          hat2d = btn_to_btn(joy_btn(13)),
+          hat2l = btn_to_btn(joy_btn(14)),
+          hat0c = btn_to_btn(joy_btn(15)),
+        },
+      },
+    }
+    "#;
+    let cfg = ConfigSet::load_from_sources(&[("vkb", dev_lua)], &[("p", prof_lua)]).unwrap();
+    let mut compiled = cfg.compile_profile("p").unwrap();
+    let idx = compiled.device_index("vkb").unwrap();
+    let mut out = OutBuf::new();
+    let mut obs = NoopObserver;
+
+    compiled.handle_event(idx, InputEvent::new(EV_KEY, 300, 1), 0, &mut out, &mut obs);
+    assert_eq!(
+        out.as_slice(),
+        &[OutputEvent::new(
+            VirtualDeviceKind::VJoystick,
+            EV_KEY,
+            0x12c,
+            1
+        )]
+    );
+}
