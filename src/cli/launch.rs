@@ -51,6 +51,7 @@ pub fn ensure_daemon_running(
     config_dir: &Path,
     socket_path: &Path,
     lock_path: &Path,
+    state_path: &Path,
 ) -> io::Result<()> {
     if is_daemon_alive(socket_path) {
         return Ok(());
@@ -64,6 +65,8 @@ pub fn ensure_daemon_running(
         .arg(socket_path)
         .arg("--lock")
         .arg(lock_path)
+        .arg("--state-file")
+        .arg(state_path)
         .arg("daemon")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -107,6 +110,7 @@ pub fn run_launch(
     config_dir: &Path,
     socket_path: &Path,
     lock_path: &Path,
+    state_path: &Path,
     explicit_profile: Option<&str>,
     no_revert: bool,
     command: &[String],
@@ -134,7 +138,7 @@ pub fn run_launch(
     };
 
     let switched = if let Some(ref profile_name) = target_profile {
-        ensure_daemon_running(config_dir, socket_path, lock_path)
+        ensure_daemon_running(config_dir, socket_path, lock_path, state_path)
             .map_err(|e| format!("failed to start cpit daemon: {e}"))?;
         match IpcClient::send(
             socket_path,

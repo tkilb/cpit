@@ -133,6 +133,25 @@ See [launch-options.md](launch-options.md) for detailed guidance and examples on
 | `cpit release [device]` | Release `EVIOCGRAB` on all or one physical device mid-game while keeping Virtual Devices alive |
 | `cpit grab [device]` | Re-acquire `EVIOCGRAB` and resume routing inputs |
 | `cpit status` | Show active profile, virtual devices, physical device grab states, and pending `todo` placeholders |
+| `cpit watch [--json]` | Stream live state transitions (profile, active layers, named toggles, device grab state); `--json` emits one full snapshot + `last_event` JSON object per line (NDJSON) |
 | `cpit todo [profile]` | List all unmapped placeholders across one or all profiles |
 | `cpit check [profile]` | Validate YAML syntax, device/alias references, and dry-run compile all (or one) profile |
 | `cpit stop` | Cleanly shut down the daemon |
+
+## State Telemetry (`state.json` & `cpit watch`)
+
+While `cpit daemon` is running, it atomically updates `$XDG_RUNTIME_DIR/cpit/state.json` (overrideable with `--state-file`) on every discrete state change (profile switch, named `toggle` flip, `layer`/`shift` activation, or device `grab`/`release`) and cleans it up on exit:
+
+```json
+{
+  "profile": "mw5",
+  "layers": ["sniper"],
+  "toggles": { "Night Vision": true },
+  "devices": { "vkb_stick": "grabbed" },
+  "virtual_devices": ["CPit V-Joystick", "CPit V-Keyboard"],
+  "last_event": { "event": "toggle_changed", "name": "Night Vision", "active": true }
+}
+```
+
+- **Named toggles**: If a `toggle` does not specify its own `name`, it automatically inherits the `maps:` entry's `name`.
+- **Waybar / Scripts**: Run `cpit watch --json` for a live NDJSON stream (one compact JSON line per transition, flushed immediately).

@@ -15,12 +15,14 @@ use std::path::Path;
 
 use crate::config::ConfigSet;
 use crate::daemon::state::{DaemonState, LinuxBackend};
-use crate::io::ipc::{InstanceLock, IpcServer};
+use crate::io::ipc::{default_state_path, InstanceLock, IpcServer};
 use crate::io::timer::{LinuxTimerFd, MonotonicClock};
 use crate::io::traits::{Clock, ConfigWatcher, EvdevSource, HotplugMonitor, Timer};
 use crate::io::udev::LinuxHotplugMonitor;
 use crate::io::watcher::LinuxConfigWatcher;
-use crate::types::{NoopObserver, TimestampNs};
+use crate::protocol::IpcRequest;
+use crate::telemetry::spawn_telemetry;
+use crate::types::TimestampNs;
 
 const TOKEN_IPC: u64 = 1;
 const TOKEN_HOTPLUG: u64 = 2;
@@ -91,8 +93,20 @@ impl Epoll {
     }
 }
 
-/// Runs the production single-threaded CPit daemon until `cpit stop` is received.
+/// Runs the production single-threaded CPit daemon until `cpit stop` is received,
+/// writing state telemetry to the default `$XDG_RUNTIME_DIR/cpit/state.json`.
 pub fn run_daemon(config_dir: &Path, socket_path: &Path, lock_path: &Path) -> io::Result<()> {
+    let state_path = default_state_path();
+    run_daemon_with_state(config_dir, socket_path, lock_path, Some(&state_path))
+}
+
+/// Runs the production single-threaded CPit daemon with an explicit state telemetry file path.
+pub fn run_daemon_with_state(
+    config_dir: &Path,
+    socket_path: &Path,
+    lock_path: &Path,
+    state_path: Option<&Path>,
+) -> io::Result<()> {
     let _lock = InstanceLock::acquire(lock_path)?;
     let ipc = IpcServer::bind(socket_path)?;
     let mut hotplug = LinuxHotplugMonitor::new()?;
@@ -103,12 +117,14 @@ pub fn run_daemon(config_dir: &Path, socket_path: &Path, lock_path: &Path) -> io
     let initial_config = ConfigSet::load_from_dir(config_dir)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
 
+    let (observer, telemetry) = spawn_telemetry(state_path.map(Path::to_path_buf))?;
     let backend = LinuxBackend::new(config_dir);
-    let mut state = DaemonState::new(backend, initial_config, NoopObserver);
+    let mut state = DaemonState::new(backend, initial_config, observer);
 
     if let Ok(hw) = hotplug.enumerate() {
         state.sync_hardware(hw);
     }
+    telemetry.sync_status(state.status());
 
     let epoll = Epoll::new()?;
     epoll.add(ipc.raw_fd(), TOKEN_IPC)?;
@@ -153,9 +169,18 @@ pub fn run_daemon(config_dir: &Path, socket_path: &Path, lock_path: &Path) -> io
             match token {
                 TOKEN_IPC => {
                     while let Some((mut stream, req)) = ipc.accept_request()? {
+                        if matches!(req, IpcRequest::Watch) {
+                            telemetry.add_watcher(stream);
+                            continue;
+                        }
+                        let should_sync =
+                            matches!(req, IpcRequest::SwitchProfile { .. } | IpcRequest::Reload);
                         let prev_profile = state.active_profile().name.clone();
                         let resp = state.handle_ipc(req);
                         let _ = IpcServer::reply(&mut stream, &resp);
+                        if should_sync {
+                            telemetry.sync_status(state.status());
+                        }
                         if state.active_profile().name != prev_profile {
                             if let Some(banner) = state.format_todo_banner() {
                                 eprint!("{banner}");
@@ -165,8 +190,12 @@ pub fn run_daemon(config_dir: &Path, socket_path: &Path, lock_path: &Path) -> io
                 }
                 TOKEN_HOTPLUG => {
                     if let Ok(hp_events) = hotplug.poll_events() {
+                        let any = !hp_events.is_empty();
                         for hp in hp_events {
                             state.handle_hotplug(hp);
+                        }
+                        if any {
+                            telemetry.sync_status(state.status());
                         }
                     }
                 }
@@ -176,6 +205,7 @@ pub fn run_daemon(config_dir: &Path, socket_path: &Path, lock_path: &Path) -> io
                     if let Some(reload_res) = state.process_tick(now_ns)? {
                         match reload_res {
                             Ok(()) => {
+                                telemetry.sync_status(state.status());
                                 if let Some(banner) = state.format_todo_banner() {
                                     eprint!("{banner}");
                                 }
@@ -202,5 +232,6 @@ pub fn run_daemon(config_dir: &Path, socket_path: &Path, lock_path: &Path) -> io
         }
     }
 
+    telemetry.shutdown();
     Ok(())
 }

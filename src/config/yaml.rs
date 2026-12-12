@@ -617,13 +617,22 @@ fn lower_map_entry(
     let inputs: Vec<InputSourceIr> = resolved_inputs.into_iter().map(|(src, _)| src).collect();
 
     for item in to_items {
-        let (spec, is_group) = match item {
+        let (mut spec, is_group) = match item {
             RawTo::Target(target_str) => {
                 let out = parse_target_str(&ctx, &target_str)?;
                 (TranslatorSpec::BtnToBtn { out }, false)
             }
             RawTo::Translator(tr) => parse_translator(profile_name, &ctx, tr, layer_ids)?,
         };
+        if let TranslatorSpec::Toggle {
+            name: ref mut toggle_name,
+            ..
+        } = spec
+        {
+            if toggle_name.is_none() {
+                *toggle_name = label.clone();
+            }
+        }
 
         if is_group {
             out_mappings.push(MappingIr {

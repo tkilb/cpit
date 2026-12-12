@@ -1,5 +1,6 @@
 //! Length-prefixed JSON IPC protocol between `cpit` CLI and `cpit daemon`.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read, Write};
 
 use serde::{Deserialize, Serialize};
@@ -17,6 +18,7 @@ pub enum IpcRequest {
     Reload,
     Release { device: Option<String> },
     Grab { device: Option<String> },
+    Watch,
     Stop,
 }
 
@@ -52,6 +54,44 @@ pub struct DaemonStatus {
     pub physical_devices: Vec<DeviceStatusEntry>,
     #[serde(default)]
     pub pending_todos: Vec<TodoEntry>,
+}
+
+/// Discrete telemetry transition reported in `TelemetrySnapshot::last_event`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum TelemetryEvent {
+    Snapshot,
+    ProfileChanged { name: String },
+    ToggleChanged { name: String, active: bool },
+    LayerChanged { name: String, active: bool },
+    DeviceGrabChanged { device_id: String, grabbed: bool },
+    DevicesSynced,
+}
+
+/// Canonical state telemetry snapshot written to `$XDG_RUNTIME_DIR/cpit/state.json`
+/// and streamed to `cpit watch --json` subscribers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TelemetrySnapshot {
+    pub profile: String,
+    pub layers: BTreeSet<String>,
+    pub toggles: BTreeMap<String, bool>,
+    pub devices: BTreeMap<String, PhysicalDeviceState>,
+    pub virtual_devices: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_event: Option<TelemetryEvent>,
+}
+
+impl Default for TelemetrySnapshot {
+    fn default() -> Self {
+        Self {
+            profile: "idle".to_string(),
+            layers: BTreeSet::new(),
+            toggles: BTreeMap::new(),
+            devices: BTreeMap::new(),
+            virtual_devices: Vec::new(),
+            last_event: Some(TelemetryEvent::Snapshot),
+        }
+    }
 }
 
 /// Response sent from `cpit daemon` back to a CLI client.

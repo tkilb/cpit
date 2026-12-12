@@ -1,9 +1,9 @@
 # CPit Agent State
 
 ## Current Status
-- **Phase**: Phase 6 — Benchmarking, Sample Configs & v1 Complete!
+- **Phase**: v2 Milestone 1 (State Telemetry) Complete!
 - **Active Blockers**: None
-- **Next Step**: Real-hardware field testing with G920 / HOTAS / Steam games; v2 milestones (Force Feedback worker + State Telemetry `state.json` / `cpit watch --json`) when ready.
+- **Next Step**: v2 Milestone 2 — Force Feedback & Haptics worker (`UI_FF_UPLOAD` / `UI_FF_ERASE` / `EV_FF` forwarding to `ff_target`), plus real-hardware field testing with G920 / HOTAS / Steam games.
 
 ## Phase Checklist
 - [x] **Phase 0**: Requirements (`reqs.md`), architecture plan (`plan.md`), repo-native agent kit (`AGENTS.md`, `.planning/STATE.md`, `scripts/verify.sh`), and initial `docs/tech/` + `docs/user/`.
@@ -13,6 +13,8 @@
 - [x] **Phase 4**: Single-threaded `epoll` daemon loop, V-Device diffing, `release`/`grab`, fail-safe hot-reload, and fake-I/O integration tests.
 - [x] **Phase 5**: CLI (`daemon`, `launch`, `profile`, `reload`, `release`, `grab`, `status`, `todo`, `stop`), Steam `AppId` resolution, optional `systemd` unit, and concurrency/race tests.
 - [x] **Phase 6**: Hot-path benchmarks (`criterion`), zero-allocation proof test, and validated sample config templates (`examples/config/`).
+- [x] **v2.1 State Telemetry**: Lock-free SPSC ring + `eventfd` `TelemetryObserver`, background worker writing atomic `$XDG_RUNTIME_DIR/cpit/state.json`, `cpit watch [--json]` NDJSON streaming, YAML `toggle` name inheritance, zero-alloc proof, and E2E tests.
+- [ ] **v2.2 Force Feedback & Haptics**: Off-hot-path FF worker reading `UI_FF_UPLOAD` / `UI_FF_ERASE` / `EV_FF` from `V-Joystick` / `V-Gamepad` and forwarding to `ff_target`.
 
 ## Locked Architectural Decisions
 - **Language**: Rust (zero GC, LLVM performance, compile-time race safety).

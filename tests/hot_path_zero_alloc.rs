@@ -4,19 +4,30 @@
 #![allow(unsafe_code)]
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use cpit::config::ConfigSet;
 use cpit::event_codes::*;
+use cpit::telemetry::spawn_telemetry;
 use cpit::types::{InputEvent, NoopObserver, OutBuf};
 
 struct CountingAlloc;
 
 static ALLOC_COUNT: AtomicUsize = AtomicUsize::new(0);
+static TRACKED_TID: AtomicU64 = AtomicU64::new(0);
+
+#[inline]
+fn current_tid() -> u64 {
+    // SAFETY: `pthread_self()` is a pure read of the calling thread's ID with no allocations.
+    unsafe { libc::pthread_self() as u64 }
+}
 
 unsafe impl GlobalAlloc for CountingAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
+        let tracked = TRACKED_TID.load(Ordering::Relaxed);
+        if tracked != 0 && tracked == current_tid() {
+            ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
+        }
         unsafe { System.alloc(layout) }
     }
 
@@ -74,6 +85,7 @@ maps:
     let mut obs = NoopObserver;
 
     // Hot path: reset counter and drive every translator type + layer switch + tick + reset.
+    TRACKED_TID.store(current_tid(), Ordering::SeqCst);
     let before = ALLOC_COUNT.load(Ordering::SeqCst);
 
     for i in 0..1000u64 {
@@ -142,10 +154,45 @@ maps:
     profile.reset_all(&mut out, &mut obs);
 
     let after = ALLOC_COUNT.load(Ordering::SeqCst);
+    TRACKED_TID.store(0, Ordering::SeqCst);
     assert_eq!(
         after - before,
         0,
         "hot path MUST perform 0 heap allocations, performed {}",
         after - before
+    );
+
+    // Also prove the live lock-free TelemetryObserver performs 0 heap allocations on the hot path.
+    let (mut telemetry_obs, telemetry_ctrl) = spawn_telemetry(None).unwrap();
+    TRACKED_TID.store(current_tid(), Ordering::SeqCst);
+    let t_before = ALLOC_COUNT.load(Ordering::SeqCst);
+    for i in 0..500u64 {
+        let now = i * 1_000_000;
+        out.clear();
+        profile.handle_event(
+            idx,
+            InputEvent::new(EV_KEY, BTN_THUMB, (i & 1) as i32),
+            now,
+            &mut out,
+            &mut telemetry_obs,
+        );
+        profile.handle_event(
+            idx,
+            InputEvent::new(EV_KEY, BTN_PINKIE, ((i / 5) & 1) as i32),
+            now,
+            &mut out,
+            &mut telemetry_obs,
+        );
+    }
+    out.clear();
+    profile.reset_all(&mut out, &mut telemetry_obs);
+    let t_after = ALLOC_COUNT.load(Ordering::SeqCst);
+    TRACKED_TID.store(0, Ordering::SeqCst);
+    telemetry_ctrl.shutdown();
+    assert_eq!(
+        t_after - t_before,
+        0,
+        "TelemetryObserver hot path MUST perform 0 heap allocations, performed {}",
+        t_after - t_before
     );
 }

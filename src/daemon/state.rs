@@ -485,6 +485,9 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
                 },
                 Err(message) => IpcResponse::Error { message },
             },
+            IpcRequest::Watch => IpcResponse::Error {
+                message: "watch streaming requires a live daemon socket".into(),
+            },
             IpcRequest::Stop => {
                 let _ = self.switch_profile("idle");
                 self.stop_requested = true;

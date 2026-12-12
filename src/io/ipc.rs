@@ -31,6 +31,11 @@ pub fn default_lock_path() -> PathBuf {
     runtime_dir().join("cpit.lock")
 }
 
+/// Default state telemetry JSON path (`$XDG_RUNTIME_DIR/cpit/state.json`).
+pub fn default_state_path() -> PathBuf {
+    runtime_dir().join("cpit").join("state.json")
+}
+
 /// Exclusive non-blocking `flock` guard enforcing a single running daemon instance.
 ///
 /// The kernel automatically releases the lock if the guard is dropped or the process exits.
@@ -158,5 +163,15 @@ impl IpcClient {
         stream.set_write_timeout(Some(Duration::from_secs(5)))?;
         write_frame(&mut stream, request)?;
         read_frame(&mut stream)
+    }
+
+    /// Connects to `socket_path`, sends `IpcRequest::Watch`, and returns the
+    /// streaming `UnixStream` for reading `TelemetrySnapshot` frames.
+    pub fn connect_watch(socket_path: impl AsRef<Path>) -> io::Result<UnixStream> {
+        let mut stream = UnixStream::connect(socket_path)?;
+        stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+        write_frame(&mut stream, &IpcRequest::Watch)?;
+        stream.set_read_timeout(None)?;
+        Ok(stream)
     }
 }

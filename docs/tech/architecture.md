@@ -20,7 +20,8 @@ Hot Path (single-threaded epoll loop)
   udev FD   ──▶ hotplug connect/disconnect
   timerfd   ──▶ pulse / timing deadlines
   inotify   ──▶ debounced fail-safe hot-reload
-  IPC sock  ──▶ launch / profile / reload / release / grab / status / stop
+  IPC sock  ──▶ launch / profile / reload / release / grab / status / watch / stop
+  Telemetry ──▶ lock-free SPSC ring + eventfd ──▶ bg thread ──▶ state.json + watch stream
 ```
 
 ## Hot-Path Design
@@ -65,6 +66,10 @@ When switching profiles:
 - Integration tests drive the full daemon state machine with deterministic in-memory fakes (no real hardware required).
 - Concurrency tests exercise `flock` single-instance contention, concurrent IPC clients, and rapid profile switches/reloads.
 
-## Designed-In v2 Extension Hooks
+## State Telemetry (v2 — Implemented)
+- **Zero-Alloc, Zero-Lock Hot Path**: `TelemetryObserver` implements `StateObserver` using a pre-allocated 256-slot lock-free SPSC ring buffer with stack-allocated `InlineStr<64>` payloads and a coalesced non-blocking `eventfd` wakeup (`src/telemetry.rs`). Proven to perform **0 heap allocations** on the hot-path thread (`tests/hot_path_zero_alloc.rs`).
+- **Off-Hot-Path Worker Thread**: Owns the canonical `TelemetrySnapshot` (`profile`, `layers`, `toggles`, `devices`, `virtual_devices`, `last_event`), atomically writes `$XDG_RUNTIME_DIR/cpit/state.json` via sibling temp file + `rename` (removed on clean daemon exit), and owns all connected `cpit watch` Unix sockets so slow or disconnected subscribers can never stall `epoll`.
+- **Discrete Transitions Only**: Emits only on profile switch, named toggle flip, active layer change, device grab/release, or hotplug sync—never on raw axis ticks.
+
+## Remaining v2 Extension Hooks
 - **Force Feedback / Haptics**: Dedicated off-hot-path FF worker reading `UI_FF_UPLOAD` / `UI_FF_ERASE` / `EV_FF` from `V-Joystick`/`V-Gamepad` and forwarding `EVIOCSFF` to the profile's `ff_target` device so blocking USB writes never stall input `epoll`.
-- **State Telemetry**: Internal `StateObserver` hook firing on discrete state transitions (profile change, named toggle flip, layer change, grab/release) into a non-blocking background writer producing `$XDG_RUNTIME_DIR/cpit/state.json` (for MangoHud) and `cpit watch --json`.

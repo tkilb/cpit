@@ -2,15 +2,19 @@
 
 pub mod launch;
 
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
 
 use crate::cli::launch::run_launch;
 use crate::config::{default_config_dir, ConfigSet};
-use crate::daemon::run_daemon;
-use crate::io::ipc::{default_lock_path, default_socket_path, IpcClient};
-use crate::protocol::{DaemonStatus, IpcRequest, IpcResponse, PhysicalDeviceState};
+use crate::daemon::run_daemon_with_state;
+use crate::io::ipc::{default_lock_path, default_socket_path, default_state_path, IpcClient};
+use crate::protocol::{
+    read_frame, DaemonStatus, IpcRequest, IpcResponse, PhysicalDeviceState, TelemetryEvent,
+    TelemetrySnapshot,
+};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -30,6 +34,10 @@ pub struct Cli {
     /// Override single-instance flock path (defaults to $XDG_RUNTIME_DIR/cpit.lock).
     #[arg(long, global = true)]
     pub lock: Option<PathBuf>,
+
+    /// Override state telemetry JSON file path (defaults to $XDG_RUNTIME_DIR/cpit/state.json).
+    #[arg(long, global = true)]
+    pub state_file: Option<PathBuf>,
 
     #[command(subcommand)]
     pub command: Commands,
@@ -75,7 +83,14 @@ pub enum Commands {
     #[command(visible_alias = "incomplete")]
     Todo { profile: Option<String> },
 
-    /// Validate Lua configs and dry-run compile all (or one named) profile.
+    /// Stream live daemon state transitions (profile, layers, toggles, device grab state).
+    Watch {
+        /// Emit one compact JSON snapshot object per line (NDJSON) for scripts/Waybar.
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Validate YAML configs and dry-run compile all (or one named) profile.
     Check { profile: Option<String> },
 
     /// Cleanly shut down the running daemon.
@@ -87,15 +102,18 @@ pub fn execute(cli: Cli) -> i32 {
     let config_dir = cli.config_dir.unwrap_or_else(default_config_dir);
     let socket_path = cli.socket.unwrap_or_else(default_socket_path);
     let lock_path = cli.lock.unwrap_or_else(default_lock_path);
+    let state_path = cli.state_file.unwrap_or_else(default_state_path);
 
     match cli.command {
-        Commands::Daemon => match run_daemon(&config_dir, &socket_path, &lock_path) {
-            Ok(()) => 0,
-            Err(e) => {
-                eprintln!("[cpit] daemon error: {e}");
-                1
+        Commands::Daemon => {
+            match run_daemon_with_state(&config_dir, &socket_path, &lock_path, Some(&state_path)) {
+                Ok(()) => 0,
+                Err(e) => {
+                    eprintln!("[cpit] daemon error: {e}");
+                    1
+                }
             }
-        },
+        }
         Commands::Launch {
             no_revert,
             profile,
@@ -104,6 +122,7 @@ pub fn execute(cli: Cli) -> i32 {
             &config_dir,
             &socket_path,
             &lock_path,
+            &state_path,
             profile.as_deref(),
             no_revert,
             &command,
@@ -151,6 +170,7 @@ pub fn execute(cli: Cli) -> i32 {
                 1
             }
         },
+        Commands::Watch { json } => run_watch(&socket_path, json),
         Commands::Check { profile } => match run_check(&config_dir, profile.as_deref()) {
             Ok(output) => {
                 print!("{output}");
@@ -274,6 +294,106 @@ pub fn run_todo(config_dir: &Path, profile_filter: Option<&str>) -> Result<Strin
     }
 
     Ok(out)
+}
+
+pub fn format_watch_line(snapshot: &TelemetrySnapshot) -> String {
+    match &snapshot.last_event {
+        Some(TelemetryEvent::Snapshot) | None => {
+            let layers = if snapshot.layers.is_empty() {
+                "-".to_string()
+            } else {
+                snapshot
+                    .layers
+                    .iter()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(",")
+            };
+            format!("[snapshot] profile={} layers={layers}", snapshot.profile)
+        }
+        Some(TelemetryEvent::ProfileChanged { name }) => format!("[profile] {name}"),
+        Some(TelemetryEvent::ToggleChanged { name, active }) => {
+            let state = if *active { "on" } else { "off" };
+            format!("[toggle] {name}: {state}")
+        }
+        Some(TelemetryEvent::LayerChanged { name, active }) => {
+            let state = if *active { "on" } else { "off" };
+            format!("[layer] {name}: {state}")
+        }
+        Some(TelemetryEvent::DeviceGrabChanged { device_id, grabbed }) => {
+            let state = if *grabbed { "grabbed" } else { "released" };
+            format!("[device] {device_id}: {state}")
+        }
+        Some(TelemetryEvent::DevicesSynced) => {
+            let devs: Vec<String> = snapshot
+                .devices
+                .iter()
+                .map(|(id, st)| {
+                    let s = match st {
+                        PhysicalDeviceState::Grabbed => "grabbed",
+                        PhysicalDeviceState::Released => "released",
+                        PhysicalDeviceState::Disconnected => "disconnected",
+                    };
+                    format!("{id}={s}")
+                })
+                .collect();
+            format!(
+                "[devices] profile={} [{}]",
+                snapshot.profile,
+                devs.join(", ")
+            )
+        }
+    }
+}
+
+fn run_watch(socket_path: &Path, json: bool) -> i32 {
+    let mut stream = match IpcClient::connect_watch(socket_path) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!(
+                "[cpit] daemon not reachable ({}): {e}",
+                socket_path.display()
+            );
+            return 1;
+        }
+    };
+
+    let stdout = io::stdout();
+    let mut out = stdout.lock();
+    let mut received_any = false;
+
+    loop {
+        match read_frame::<_, TelemetrySnapshot>(&mut stream) {
+            Ok(snapshot) => {
+                received_any = true;
+                let line = if json {
+                    match serde_json::to_string(&snapshot) {
+                        Ok(s) => s,
+                        Err(e) => {
+                            eprintln!("[cpit] failed to serialize telemetry: {e}");
+                            return 1;
+                        }
+                    }
+                } else {
+                    format_watch_line(&snapshot)
+                };
+                if writeln!(out, "{line}").is_err() || out.flush().is_err() {
+                    // Downstream pipe (e.g. `head` / Waybar) closed cleanly.
+                    return 0;
+                }
+            }
+            Err(e)
+                if e.kind() == io::ErrorKind::UnexpectedEof
+                    || e.kind() == io::ErrorKind::ConnectionReset =>
+            {
+                return if received_any { 0 } else { 1 };
+            }
+            Err(e) => {
+                eprintln!("[cpit] watch stream error: {e}");
+                return 1;
+            }
+        }
+    }
 }
 
 pub fn run_check(config_dir: &Path, profile_filter: Option<&str>) -> Result<String, String> {
