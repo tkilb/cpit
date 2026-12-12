@@ -56,6 +56,7 @@ pub enum CompileError {
     InvalidDeadzone,
     Curve(CurveError),
     TooManyTranslators,
+    MultipleFfTargets(Vec<String>),
 }
 
 impl fmt::Display for CompileError {
@@ -102,6 +103,11 @@ impl fmt::Display for CompileError {
             }
             Self::Curve(err) => write!(f, "invalid response curve: {err}"),
             Self::TooManyTranslators => write!(f, "profile exceeds maximum translator count"),
+            Self::MultipleFfTargets(ids) => write!(
+                f,
+                "profile enables ff_target on multiple devices ({}); at most one ff_target per profile is supported",
+                ids.join(", ")
+            ),
         }
     }
 }
@@ -208,6 +214,18 @@ impl CompiledProfile {
     #[inline]
     pub fn placeholders(&self) -> &[PlaceholderIr] {
         &self.placeholders
+    }
+
+    /// Returns the index of the profile's single `ff_target: true` device, if any.
+    #[inline]
+    pub fn ff_target_device_index(&self) -> Option<usize> {
+        self.devices.iter().position(|d| d.ff_target)
+    }
+
+    /// Returns `true` if this profile designates a physical Force Feedback target device.
+    #[inline]
+    pub fn has_ff_target(&self) -> bool {
+        self.ff_target_device_index().is_some()
     }
 
     #[inline]
@@ -470,6 +488,35 @@ pub fn compile(
                 compiled_devices.push(build_compiled_device(dev_cfg, profile));
             }
         }
+    }
+
+    // Also include devices explicitly marked `ff_target: true` in profile overrides
+    // even if they have no input mappings (e.g., dedicated rumble/FF target).
+    for (dev_id, ov) in &profile.device_overrides {
+        if ov.ff_target == Some(true) && !device_id_to_idx.contains_key(dev_id.as_str()) {
+            let dev_cfg = device_lookup
+                .get(dev_id.as_str())
+                .copied()
+                .ok_or_else(|| CompileError::UnknownDevice(dev_id.clone()))?;
+            if compiled_devices.len() >= MAX_PROFILE_DEVICES {
+                return Err(CompileError::TooManyDevices {
+                    max: MAX_PROFILE_DEVICES,
+                });
+            }
+            let idx = compiled_devices.len();
+            device_id_to_idx.insert(dev_cfg.id.as_str(), idx);
+            compiled_devices.push(build_compiled_device(dev_cfg, profile));
+        }
+    }
+
+    // Enforce at most one `ff_target: true` per profile.
+    let ff_targets: Vec<String> = compiled_devices
+        .iter()
+        .filter(|d| d.ff_target)
+        .map(|d| d.id.clone())
+        .collect();
+    if ff_targets.len() > 1 {
+        return Err(CompileError::MultipleFfTargets(ff_targets));
     }
 
     let mut translators: Vec<Translator> = Vec::new();

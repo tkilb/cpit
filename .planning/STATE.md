@@ -1,9 +1,9 @@
 # CPit Agent State
 
 ## Current Status
-- **Phase**: v2 Milestone 1 (State Telemetry) Complete!
+- **Phase**: v2 Complete! (State Telemetry + Force Feedback & Haptics implemented and verified)
 - **Active Blockers**: None
-- **Next Step**: v2 Milestone 2 — Force Feedback & Haptics worker (`UI_FF_UPLOAD` / `UI_FF_ERASE` / `EV_FF` forwarding to `ff_target`), plus real-hardware field testing with G920 / HOTAS / Steam games.
+- **Next Step**: Real-hardware field testing with G920 / HOTAS / Steam games (including live FF wheel/rumble and MangoHud/Waybar telemetry).
 
 ## Phase Checklist
 - [x] **Phase 0**: Requirements (`reqs.md`), architecture plan (`plan.md`), repo-native agent kit (`AGENTS.md`, `.planning/STATE.md`, `scripts/verify.sh`), and initial `docs/tech/` + `docs/user/`.
@@ -14,7 +14,7 @@
 - [x] **Phase 5**: CLI (`daemon`, `launch`, `profile`, `reload`, `release`, `grab`, `status`, `todo`, `stop`), Steam `AppId` resolution, optional `systemd` unit, and concurrency/race tests.
 - [x] **Phase 6**: Hot-path benchmarks (`criterion`), zero-allocation proof test, and validated sample config templates (`examples/config/`).
 - [x] **v2.1 State Telemetry**: Lock-free SPSC ring + `eventfd` `TelemetryObserver`, background worker writing atomic `$XDG_RUNTIME_DIR/cpit/state.json`, `cpit watch [--json]` NDJSON streaming, YAML `toggle` name inheritance, zero-alloc proof, and E2E tests.
-- [ ] **v2.2 Force Feedback & Haptics**: Off-hot-path FF worker reading `UI_FF_UPLOAD` / `UI_FF_ERASE` / `EV_FF` from `V-Joystick` / `V-Gamepad` and forwarding to `ff_target`.
+- [x] **v2.2 Force Feedback & Haptics**: Off-hot-path `cpit-ff` worker (`src/ff.rs`) forwarding `UI_FF_UPLOAD` / `UI_FF_ERASE` / `EV_FF` (`FF_GAIN`, `FF_AUTOCENTER`) via `EVIOCSFF` / `EVIOCRMFF` to the profile's single `ff_target`, V-Device FF diffing, stuck-effect cleanup on release/switch/disconnect/exit, and unit/lifecycle tests (`tests/ff.rs`).
 
 ## Locked Architectural Decisions
 - **Language**: Rust (zero GC, LLVM performance, compile-time race safety).

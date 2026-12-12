@@ -155,3 +155,14 @@ While `cpit daemon` is running, it atomically updates `$XDG_RUNTIME_DIR/cpit/sta
 
 - **Named toggles**: If a `toggle` does not specify its own `name`, it automatically inherits the `maps:` entry's `name`.
 - **Waybar / Scripts**: Run `cpit watch --json` for a live NDJSON stream (one compact JSON line per transition, flushed immediately).
+
+## Force Feedback & Haptics
+
+Set `ff_target: true` on a physical wheel or gamepad in its device config (e.g. `devices/g920.yaml`) or in a profile's `devices:` override block (at most one `ff_target: true` per profile):
+
+```yaml
+devices:
+  g920: { ff_target: true }
+```
+
+When active, `CPit V-Joystick` and `CPit V-Gamepad` advertise full Force Feedback capabilities and forward game rumble/wheel effects (`UI_FF_UPLOAD`, `UI_FF_ERASE`, `EV_FF`, `FF_GAIN`, `FF_AUTOCENTER`) on a dedicated background thread without stalling input latency. Active effects are automatically stopped and erased on profile switch, `cpit release`, disconnect, or daemon exit.

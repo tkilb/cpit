@@ -3,12 +3,14 @@
 //! event routing with zero locks and zero heap allocations.
 
 use std::io;
+use std::os::fd::RawFd;
 use std::path::{Path, PathBuf};
 
 use crate::compiler::CompiledProfile;
 use crate::config::validate::ConfigError;
 use crate::config::ConfigSet;
 use crate::event_codes::ABS_COUNT;
+use crate::ff::DEFAULT_FF_EFFECTS_MAX;
 use crate::io::evdev::LinuxEvdev;
 use crate::io::traits::{EvdevSource, HotplugEvent, OpenMode, PhysicalDeviceInfo, UinputSink};
 use crate::io::uinput::{LinuxUinput, VirtualDeviceDescriptor};
@@ -247,23 +249,37 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
             self.fd_generation = self.fd_generation.wrapping_add(1);
         }
 
-        // 3. Diff active vs. desired virtual devices.
+        // 3. Diff active vs. desired virtual devices (including FF capability changes).
+        let profile_has_ff = next_profile.has_ff_target();
         for kind in ALL_VDEVICES {
             let want = next_profile.virtual_devices.is_enabled(kind);
+            let want_ff = profile_has_ff
+                && matches!(
+                    kind,
+                    VirtualDeviceKind::VJoystick | VirtualDeviceKind::VGamepad
+                );
+            let ff_effects_max = if want_ff { DEFAULT_FF_EFFECTS_MAX } else { 0 };
             let slot = &mut self.virtual_devices[kind as usize];
-            match (want, slot.is_some()) {
-                (true, false) => {
-                    // v1 passes ff_effects_max = 0; v2 will enable >0 when an ff_target is configured.
+            match (want, slot.as_ref()) {
+                (true, None) => {
                     let dev = self
                         .backend
-                        .create_uinput(kind, 0)
+                        .create_uinput(kind, ff_effects_max)
                         .map_err(|e| format!("failed to create {kind:?}: {e}"))?;
                     *slot = Some(dev);
                 }
-                (false, true) => {
+                (true, Some(existing)) if existing.ff_enabled() != want_ff => {
+                    *slot = None;
+                    let dev = self
+                        .backend
+                        .create_uinput(kind, ff_effects_max)
+                        .map_err(|e| format!("failed to create {kind:?}: {e}"))?;
+                    *slot = Some(dev);
+                }
+                (false, Some(_)) => {
                     *slot = None;
                 }
-                (true, true) | (false, false) => {
+                (true, Some(_)) | (false, None) => {
                     // Unchanged: keep existing uinput FD open and undisturbed!
                 }
             }
@@ -407,6 +423,30 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
             (None, Some(b)) => Some(b),
             (None, None) => None,
         }
+    }
+
+    /// Returns the raw FDs of active FF-enabled virtual devices and the active
+    /// (connected and not user-released) physical `ff_target` device, if any.
+    pub fn ff_routing_fds(&self) -> (Vec<(VirtualDeviceKind, RawFd)>, Option<RawFd>) {
+        let mut vdevs = Vec::new();
+        for kind in ALL_VDEVICES {
+            if let Some(ref dev) = self.virtual_devices[kind as usize] {
+                if dev.ff_enabled() {
+                    vdevs.push((kind, dev.raw_fd()));
+                }
+            }
+        }
+        let phys = self
+            .active_profile
+            .ff_target_device_index()
+            .and_then(|idx| {
+                self.physical_devices
+                    .get(idx)
+                    .and_then(|slot| slot.as_ref())
+                    .filter(|active| !active.released_by_user)
+                    .map(|active| active.source.raw_fd())
+            });
+        (vdevs, phys)
     }
 
     /// Builds a `DaemonStatus` snapshot for `cpit status`.

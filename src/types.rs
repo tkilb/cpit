@@ -13,7 +13,7 @@ pub const DEFAULT_AXIS_MIN: i32 = -32767;
 pub const DEFAULT_AXIS_MAX: i32 = 32767;
 
 /// The four virtual `uinput` devices managed by CPit.
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]
 pub enum VirtualDeviceKind {
     VKeyboard = 0,

@@ -36,6 +36,7 @@ const FF_DAMPER: u16 = 0x55;
 const FF_INERTIA: u16 = 0x56;
 const FF_RAMP: u16 = 0x57;
 const FF_GAIN: u16 = 0x60;
+const FF_AUTOCENTER: u16 = 0x61;
 
 #[repr(C)]
 #[derive(Copy, Clone)]
@@ -385,6 +386,7 @@ fn enable_ff_bits(fd: RawFd) -> io::Result<()> {
         FF_INERTIA,
         FF_RAMP,
         FF_GAIN,
+        FF_AUTOCENTER,
     ] {
         ioctl_int(fd, UI_SET_FFBIT, bit)?;
     }

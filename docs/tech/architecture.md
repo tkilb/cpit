@@ -22,6 +22,7 @@ Hot Path (single-threaded epoll loop)
   inotify   ──▶ debounced fail-safe hot-reload
   IPC sock  ──▶ launch / profile / reload / release / grab / status / watch / stop
   Telemetry ──▶ lock-free SPSC ring + eventfd ──▶ bg thread ──▶ state.json + watch stream
+  Force FB  ──▶ dup'd uinput/evdev FDs ──▶ bg thread ──▶ EVIOCSFF / EVIOCRMFF / EV_FF
 ```
 
 ## Hot-Path Design
@@ -71,5 +72,7 @@ When switching profiles:
 - **Off-Hot-Path Worker Thread**: Owns the canonical `TelemetrySnapshot` (`profile`, `layers`, `toggles`, `devices`, `virtual_devices`, `last_event`), atomically writes `$XDG_RUNTIME_DIR/cpit/state.json` via sibling temp file + `rename` (removed on clean daemon exit), and owns all connected `cpit watch` Unix sockets so slow or disconnected subscribers can never stall `epoll`.
 - **Discrete Transitions Only**: Emits only on profile switch, named toggle flip, active layer change, device grab/release, or hotplug sync—never on raw axis ticks.
 
-## Remaining v2 Extension Hooks
-- **Force Feedback / Haptics**: Dedicated off-hot-path FF worker reading `UI_FF_UPLOAD` / `UI_FF_ERASE` / `EV_FF` from `V-Joystick`/`V-Gamepad` and forwarding `EVIOCSFF` to the profile's `ff_target` device so blocking USB writes never stall input `epoll`.
+## Force Feedback & Haptics (v2 — Implemented)
+- **Virtual Device FF Descriptors**: When a profile designates a physical `ff_target: true` device (at most one per profile, enforced by `compiler::compile()`), `CPit V-Joystick` and `CPit V-Gamepad` are created with `ff_effects_max = 16` and `EV_FF` bits (`FF_RUMBLE`, `FF_PERIODIC`, `FF_CONSTANT`, `FF_SPRING`, `FF_FRICTION`, `FF_DAMPER`, `FF_INERTIA`, `FF_RAMP`, `FF_GAIN`, `FF_AUTOCENTER`). V-Device diffing recreates a V-Device only if its FF capability flag changes.
+- **Off-Hot-Path FF Worker (`src/ff.rs`)**: A dedicated background thread (`cpit-ff`) receives duplicated FDs (`F_DUPFD_CLOEXEC`) for active FF-enabled virtual devices and the `O_RDWR` physical `ff_target` device, polling `uinput` for `EV_UINPUT` (`UI_FF_UPLOAD`, `UI_FF_ERASE`) and `EV_FF` (play/stop, `FF_GAIN`, `FF_AUTOCENTER`). Blocking USB `EVIOCSFF` / `EVIOCRMFF` ioctls never touch the input `epoll` loop.
+- **Fail-Safe & No Stuck Motors**: Every `UI_BEGIN_FF_UPLOAD` / `UI_BEGIN_FF_ERASE` is unconditionally paired with `UI_END_FF_UPLOAD` / `UI_END_FF_ERASE` (even if the physical device is disconnected), and all uploaded effects are stopped and erased on profile switch, `cpit release`, disconnect, or daemon shutdown.

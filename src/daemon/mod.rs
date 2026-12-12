@@ -15,13 +15,14 @@ use std::path::Path;
 
 use crate::config::ConfigSet;
 use crate::daemon::state::{DaemonState, LinuxBackend};
+use crate::ff::{dup_fd_cloexec, spawn_ff_worker, FfController};
 use crate::io::ipc::{default_state_path, InstanceLock, IpcServer};
 use crate::io::timer::{LinuxTimerFd, MonotonicClock};
 use crate::io::traits::{Clock, ConfigWatcher, EvdevSource, HotplugMonitor, Timer};
 use crate::io::udev::LinuxHotplugMonitor;
 use crate::io::watcher::LinuxConfigWatcher;
 use crate::protocol::IpcRequest;
-use crate::telemetry::spawn_telemetry;
+use crate::telemetry::{spawn_telemetry, TelemetryObserver};
 use crate::types::TimestampNs;
 
 const TOKEN_IPC: u64 = 1;
@@ -118,6 +119,7 @@ pub fn run_daemon_with_state(
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
 
     let (observer, telemetry) = spawn_telemetry(state_path.map(Path::to_path_buf))?;
+    let ff = spawn_ff_worker()?;
     let backend = LinuxBackend::new(config_dir);
     let mut state = DaemonState::new(backend, initial_config, observer);
 
@@ -125,6 +127,7 @@ pub fn run_daemon_with_state(
         state.sync_hardware(hw);
     }
     telemetry.sync_status(state.status());
+    sync_ff_routes(&state, &ff);
 
     let epoll = Epoll::new()?;
     epoll.add(ipc.raw_fd(), TOKEN_IPC)?;
@@ -175,11 +178,21 @@ pub fn run_daemon_with_state(
                         }
                         let should_sync =
                             matches!(req, IpcRequest::SwitchProfile { .. } | IpcRequest::Reload);
+                        let should_sync_ff = matches!(
+                            req,
+                            IpcRequest::SwitchProfile { .. }
+                                | IpcRequest::Reload
+                                | IpcRequest::Release { .. }
+                                | IpcRequest::Grab { .. }
+                        );
                         let prev_profile = state.active_profile().name.clone();
                         let resp = state.handle_ipc(req);
                         let _ = IpcServer::reply(&mut stream, &resp);
                         if should_sync {
                             telemetry.sync_status(state.status());
+                        }
+                        if should_sync_ff {
+                            sync_ff_routes(&state, &ff);
                         }
                         if state.active_profile().name != prev_profile {
                             if let Some(banner) = state.format_todo_banner() {
@@ -196,6 +209,7 @@ pub fn run_daemon_with_state(
                         }
                         if any {
                             telemetry.sync_status(state.status());
+                            sync_ff_routes(&state, &ff);
                         }
                     }
                 }
@@ -206,6 +220,7 @@ pub fn run_daemon_with_state(
                         match reload_res {
                             Ok(()) => {
                                 telemetry.sync_status(state.status());
+                                sync_ff_routes(&state, &ff);
                                 if let Some(banner) = state.format_todo_banner() {
                                     eprint!("{banner}");
                                 }
@@ -232,6 +247,17 @@ pub fn run_daemon_with_state(
         }
     }
 
+    ff.shutdown();
     telemetry.shutdown();
     Ok(())
+}
+
+fn sync_ff_routes(state: &DaemonState<LinuxBackend, TelemetryObserver>, ff: &FfController) {
+    let (vdev_raws, phys_raw) = state.ff_routing_fds();
+    let vdevs = vdev_raws
+        .into_iter()
+        .filter_map(|(kind, fd)| dup_fd_cloexec(fd).ok().map(|dup| (kind, dup)))
+        .collect();
+    let phys = phys_raw.and_then(|fd| dup_fd_cloexec(fd).ok());
+    ff.update_routes(vdevs, phys);
 }
