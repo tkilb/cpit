@@ -1,9 +1,9 @@
 # CPit Agent State
 
 ## Current Status
-- **Phase**: Phase 4 — Daemon Event Loop, V-Device Diffing & Fail-Safe Hot-Reload Complete (ready to begin Phase 5)
+- **Phase**: Phase 5 — CLI, Steam Launcher, `systemd` Unit & Concurrency Tests Complete (ready to begin Phase 6)
 - **Active Blockers**: None
-- **Next Step**: Begin Phase 5 — CLI (`daemon`, `launch`, `profile`, `reload`, `release`, `grab`, `status`, `todo`, `stop`), Steam `AppId` resolution, optional `systemd/cpit.service`, and concurrency/race tests (`tests/concurrency.rs`).
+- **Next Step**: Begin Phase 6 — hot-path `criterion` microbenchmarks (`benches/`), sample Lua config templates (`examples/`), and real-hardware polish.
 
 ## Phase Checklist
 - [x] **Phase 0**: Requirements (`reqs.md`), architecture plan (`plan.md`), repo-native agent kit (`AGENTS.md`, `.planning/STATE.md`, `scripts/verify.sh`), and initial `docs/tech/` + `docs/user/`.
@@ -11,7 +11,7 @@
 - [x] **Phase 2**: `mlua` configuration loader, DSL helpers, validation, and config tests.
 - [x] **Phase 3**: Linux I/O layer (`evdev`, `uinput`, `udev`, `timerfd`, `inotify`, `flock` + Unix socket IPC) behind testable traits.
 - [x] **Phase 4**: Single-threaded `epoll` daemon loop, V-Device diffing, `release`/`grab`, fail-safe hot-reload, and fake-I/O integration tests.
-- [ ] **Phase 5**: CLI (`daemon`, `launch`, `profile`, `reload`, `release`, `grab`, `status`, `todo`, `stop`), Steam `AppId` resolution, optional `systemd` unit, and concurrency/race tests.
+- [x] **Phase 5**: CLI (`daemon`, `launch`, `profile`, `reload`, `release`, `grab`, `status`, `todo`, `stop`), Steam `AppId` resolution, optional `systemd` unit, and concurrency/race tests.
 - [ ] **Phase 6**: Hot-path benchmarks (`criterion`), real-hardware validation, and sample configs.
 
 ## Locked Architectural Decisions
@@ -41,3 +41,7 @@
   - `DaemonState<B: DaemonBackend, O: StateObserver>` owns all hot-path state with zero locks and zero heap allocations in `process_device_events()` / `flush_out_buf()`.
   - Profile switching & hot-reload clear all held virtual outputs, diff active vs. desired V-Devices (preserving unchanged `uinput` FDs), and keep fail-safe rollback on invalid Lua.
   - Real Linux `epoll` loop (`src/daemon/mod.rs`) multiplexes `IpcServer`, `HotplugMonitor`, `Timer`, `ConfigWatcher`, and active physical `EvdevSource` FDs, syncing device FDs only when `fd_generation` changes.
+- **Phase 5 Implementation Notes**:
+  - `clap` v4 CLI (`src/cli/`) supporting global `--config-dir`, `--socket`, `--lock` overrides and all subcommands (`daemon`, `launch [--no-revert] [--profile]`, `profile`, `reload`, `release`, `grab`/`resume`, `status`, `todo [profile]`, `stop`).
+  - `cpit launch` spawns the auto-started daemon with `stdin`/`stdout`/`stderr` detached (`Stdio::null()`) so parent launchers like Steam never hang waiting on inherited pipes.
+  - Added optional `systemd/cpit.service` user unit and full subprocess + concurrency/race test suites (`tests/cli_launch.rs`, `tests/concurrency.rs`).

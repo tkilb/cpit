@@ -6,6 +6,7 @@ description = "High-performance Linux input remapping daemon and Steam launcher"
 license = "MIT"
 
 [dependencies]
+clap = { version = "4", features = ["derive"] }
 libc = "0.2"
 mlua = { version = "0.10", features = ["lua54", "vendored"] }
 serde = { version = "1", features = ["derive"] }

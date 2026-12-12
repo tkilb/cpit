@@ -1,0 +1,12 @@
+[Unit]
+Description=CPit Linux Input Remapping Daemon
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/env cpit daemon
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,175 @@
+//! Steam `AppId` resolution, daemon auto-start, and passthrough game launch (`cpit launch`).
+
+use std::io;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use crate::config::ConfigSet;
+use crate::io::ipc::IpcClient;
+use crate::protocol::{IpcRequest, IpcResponse};
+
+const DAEMON_READY_TIMEOUT: Duration = Duration::from_secs(3);
+const DAEMON_POLL_INTERVAL: Duration = Duration::from_millis(25);
+
+/// Extracts a Steam App ID from passthrough command arguments (`AppId=<id>`)
+/// with fallback to `SteamAppId` (or `STEAM_COMPAT_APP_ID`) environment variable.
+pub fn resolve_steam_app_id(
+    command_args: &[String],
+    steam_app_id_env: Option<&str>,
+) -> Option<u32> {
+    // 1. Check passthrough args for `AppId=<id>` (case-insensitive prefix).
+    for arg in command_args {
+        if let Some(rest) = arg
+            .strip_prefix("AppId=")
+            .or_else(|| arg.strip_prefix("appid="))
+        {
+            if let Ok(id) = rest.parse::<u32>() {
+                return Some(id);
+            }
+        }
+    }
+
+    // 2. Fallback to environment variable.
+    if let Some(env_val) = steam_app_id_env {
+        if let Ok(id) = env_val.trim().parse::<u32>() {
+            return Some(id);
+        }
+    }
+
+    None
+}
+
+/// Ensures `cpit daemon` is running and responding to `Ping` on `socket_path`.
+///
+/// If not already running, spawns `current_exe() daemon` in the background and
+/// waits up to 3 seconds for socket readiness.
+pub fn ensure_daemon_running(
+    config_dir: &Path,
+    socket_path: &Path,
+    lock_path: &Path,
+) -> io::Result<()> {
+    if is_daemon_alive(socket_path) {
+        return Ok(());
+    }
+
+    let exe = std::env::current_exe()?;
+    let mut child = Command::new(exe)
+        .arg("--config-dir")
+        .arg(config_dir)
+        .arg("--socket")
+        .arg(socket_path)
+        .arg("--lock")
+        .arg(lock_path)
+        .arg("daemon")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+
+    let start = Instant::now();
+    while start.elapsed() < DAEMON_READY_TIMEOUT {
+        if is_daemon_alive(socket_path) {
+            return Ok(());
+        }
+        // Check if the spawned daemon exited early (e.g. another instance won the lock race).
+        if let Some(_status) = child.try_wait()? {
+            if is_daemon_alive(socket_path) {
+                return Ok(());
+            }
+            return Err(io::Error::other("cpit daemon exited before becoming ready"));
+        }
+        thread::sleep(DAEMON_POLL_INTERVAL);
+    }
+
+    Err(io::Error::new(
+        io::ErrorKind::TimedOut,
+        format!(
+            "timed out waiting for cpit daemon socket '{}'",
+            socket_path.display()
+        ),
+    ))
+}
+
+fn is_daemon_alive(socket_path: &Path) -> bool {
+    matches!(
+        IpcClient::send(socket_path, &IpcRequest::Ping),
+        Ok(IpcResponse::Ok { .. })
+    )
+}
+
+/// Runs `cpit launch`: resolves profile, auto-starts daemon, switches profile,
+/// executes passthrough command, and reverts to `idle` on exit (unless `no_revert`).
+pub fn run_launch(
+    config_dir: &Path,
+    socket_path: &Path,
+    lock_path: &Path,
+    explicit_profile: Option<&str>,
+    no_revert: bool,
+    command: &[String],
+) -> Result<i32, String> {
+    if command.is_empty() {
+        return Err(
+            "cpit launch requires a command to execute (e.g. `cpit launch -- %command%`)".into(),
+        );
+    }
+
+    let config = ConfigSet::load_from_dir(config_dir).map_err(|e| e.to_string())?;
+
+    let target_profile: Option<String> = if let Some(name) = explicit_profile {
+        if name != "idle" && config.profile(name).is_none() {
+            return Err(format!("unknown profile '{name}'"));
+        }
+        Some(name.to_string())
+    } else {
+        let env_id = std::env::var("SteamAppId")
+            .ok()
+            .or_else(|| std::env::var("STEAM_COMPAT_APP_ID").ok());
+        resolve_steam_app_id(command, env_id.as_deref())
+            .and_then(|app_id| config.profile_for_steam_app(app_id))
+            .map(|p| p.name.clone())
+    };
+
+    let switched = if let Some(ref profile_name) = target_profile {
+        ensure_daemon_running(config_dir, socket_path, lock_path)
+            .map_err(|e| format!("failed to start cpit daemon: {e}"))?;
+        match IpcClient::send(
+            socket_path,
+            &IpcRequest::SwitchProfile {
+                name: profile_name.clone(),
+            },
+        ) {
+            Ok(IpcResponse::Ok { .. }) => true,
+            Ok(IpcResponse::Error { message }) => {
+                return Err(format!(
+                    "daemon failed to switch to profile '{profile_name}': {message}"
+                ));
+            }
+            Ok(other) => {
+                return Err(format!("unexpected daemon response: {other:?}"));
+            }
+            Err(e) => {
+                return Err(format!("IPC error switching profile: {e}"));
+            }
+        }
+    } else {
+        false
+    };
+
+    let status = Command::new(&command[0])
+        .args(&command[1..])
+        .status()
+        .map_err(|e| format!("failed to execute '{}': {e}", command[0]))?;
+
+    if switched && !no_revert {
+        let _ = IpcClient::send(
+            socket_path,
+            &IpcRequest::SwitchProfile {
+                name: "idle".into(),
+            },
+        );
+    }
+
+    Ok(status.code().unwrap_or(1))
+}
