@@ -1,6 +1,8 @@
 //! Integration and unit tests for Companion IPC (`Hello`, `ListProfiles`, `cpit profiles`)
 //! and edge-triggered `signal` telemetry hooks for sim-rig toys.
 
+mod common;
+
 use std::fs;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
@@ -8,17 +10,21 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use common::FakeBackend;
 use cpit::cli::format_watch_line;
 use cpit::compiler::CompileError;
 use cpit::config::validate::ConfigError;
 use cpit::config::ConfigSet;
+use cpit::daemon::state::{DaemonBackend, DaemonState};
 use cpit::event_codes::*;
 use cpit::io::ipc::IpcClient;
 use cpit::protocol::{
     read_frame, IpcRequest, IpcResponse, TelemetryEvent, TelemetrySnapshot, IPC_PROTOCOL_VERSION,
 };
 use cpit::telemetry::spawn_telemetry;
-use cpit::types::{InputEvent, OutBuf, StateEvent, StateObserver};
+use cpit::types::{
+    InputEvent, NoopObserver, OutBuf, OutputEvent, StateEvent, StateObserver, VirtualDeviceKind,
+};
 
 #[derive(Default)]
 struct RecordingObserver {
@@ -298,4 +304,133 @@ fn daemon_ipc_hello_and_list_profiles_and_cli_profiles() {
     let _ = IpcClient::send(&sock, &IpcRequest::Stop);
     let _ = daemon.wait();
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ipc_tap_and_hold_emit_and_auto_clear_outputs() {
+    let prof_yaml = r#"
+virtual_devices:
+  keyboard: true
+  joystick: false
+maps: []
+"#;
+    let mut backend = FakeBackend::new(vec![], vec![("sim", prof_yaml)]);
+    let cfg = backend.load_config().unwrap();
+    let mut state = DaemonState::new(backend, cfg, NoopObserver);
+
+    // Rejects Tap when V-Keyboard is not active (idle profile).
+    let err = state.handle_ipc_at(
+        IpcRequest::Tap {
+            target: "key:KEY_V".into(),
+            duration_ms: 50,
+        },
+        1_000_000,
+    );
+    assert!(matches!(err, IpcResponse::Error { .. }));
+
+    state.switch_profile("sim").unwrap();
+
+    // Rejects non-button axis targets and invalid durations.
+    assert!(matches!(
+        state.handle_ipc_at(
+            IpcRequest::Tap {
+                target: "joy_axis:ABS_X".into(),
+                duration_ms: 50,
+            },
+            1_000_000,
+        ),
+        IpcResponse::Error { .. }
+    ));
+    assert!(matches!(
+        state.handle_ipc_at(
+            IpcRequest::Tap {
+                target: "key:KEY_V".into(),
+                duration_ms: 0,
+            },
+            1_000_000,
+        ),
+        IpcResponse::Error { .. }
+    ));
+
+    // Tap KEY_V for 50ms: emits press immediately, schedules deadline, releases on tick.
+    let ok = state.handle_ipc_at(
+        IpcRequest::Tap {
+            target: "key:KEY_V".into(),
+            duration_ms: 50,
+        },
+        10_000_000,
+    );
+    assert!(matches!(ok, IpcResponse::Ok { .. }));
+    assert_eq!(state.next_deadline(), Some(60_000_000));
+    assert_eq!(
+        state.backend().take_outputs(),
+        vec![OutputEvent::new(
+            VirtualDeviceKind::VKeyboard,
+            EV_KEY,
+            KEY_V,
+            1
+        )]
+    );
+
+    // Advance past 60ms deadline: KEY_V released cleanly.
+    state.process_tick(60_000_000).unwrap();
+    assert_eq!(state.next_deadline(), None);
+    assert_eq!(
+        state.backend().take_outputs(),
+        vec![OutputEvent::new(
+            VirtualDeviceKind::VKeyboard,
+            EV_KEY,
+            KEY_V,
+            0
+        )]
+    );
+
+    // Hold KEY_X on, then release via `cpit release` (all) -> KEY_X auto-released!
+    assert!(matches!(
+        state.handle_ipc_at(
+            IpcRequest::Hold {
+                target: "key:KEY_X".into(),
+                active: true,
+            },
+            70_000_000,
+        ),
+        IpcResponse::Ok { .. }
+    ));
+    state.release(None).unwrap();
+    assert_eq!(
+        state.backend().take_outputs(),
+        vec![
+            OutputEvent::new(VirtualDeviceKind::VKeyboard, EV_KEY, KEY_X, 1),
+            OutputEvent::new(VirtualDeviceKind::VKeyboard, EV_KEY, KEY_X, 0),
+        ]
+    );
+
+    // Hold KEY_X on and explicitly release via Hold { active: false }.
+    assert!(matches!(
+        state.handle_ipc_at(
+            IpcRequest::Hold {
+                target: "key:KEY_X".into(),
+                active: true,
+            },
+            80_000_000,
+        ),
+        IpcResponse::Ok { .. }
+    ));
+    assert!(matches!(
+        state.handle_ipc_at(
+            IpcRequest::Hold {
+                target: "key:KEY_X".into(),
+                active: false,
+            },
+            90_000_000,
+        ),
+        IpcResponse::Ok { .. }
+    ));
+    assert_eq!(
+        state.backend().take_outputs(),
+        vec![
+            OutputEvent::new(VirtualDeviceKind::VKeyboard, EV_KEY, KEY_X, 1),
+            OutputEvent::new(VirtualDeviceKind::VKeyboard, EV_KEY, KEY_X, 0),
+        ]
+    );
 }

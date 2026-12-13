@@ -132,6 +132,8 @@ See [launch-options.md](launch-options.md) for detailed guidance and examples on
 | `cpit reload` | Manually hot-reload the active profile (also triggered automatically on file save) |
 | `cpit release [device]` | Release `EVIOCGRAB` on all or one physical device mid-game while keeping Virtual Devices alive |
 | `cpit grab [device]` | Re-acquire `EVIOCGRAB` and resume routing inputs |
+| `cpit tap <target> [--ms 50]` | Pulse a virtual key/button (e.g. `key:KEY_V`, `joy_btn:1`) for companion tools |
+| `cpit hold <target> <on\|off>` | Press-hold or release a virtual key/button (auto-cleared on profile switch / `release` / `stop`) |
 | `cpit status` | Show active profile, virtual devices, physical device grab states, and pending `todo` placeholders |
 | `cpit watch [--json]` | Stream live state transitions (profile, active layers, named toggles, device grab state); `--json` emits one full snapshot + `last_event` JSON object per line (NDJSON) |
 | `cpit todo [profile]` | List all unmapped placeholders across one or all profiles |

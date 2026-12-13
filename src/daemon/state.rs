@@ -8,8 +8,9 @@ use std::path::{Path, PathBuf};
 
 use crate::compiler::CompiledProfile;
 use crate::config::validate::ConfigError;
+use crate::config::yaml::parse_target_str;
 use crate::config::ConfigSet;
-use crate::event_codes::ABS_COUNT;
+use crate::event_codes::{ABS_COUNT, EV_KEY};
 use crate::ff::DEFAULT_FF_EFFECTS_MAX;
 use crate::io::evdev::LinuxEvdev;
 use crate::io::traits::{EvdevSource, HotplugEvent, OpenMode, PhysicalDeviceInfo, UinputSink};
@@ -17,9 +18,11 @@ use crate::io::uinput::{LinuxUinput, VirtualDeviceDescriptor};
 use crate::io::watcher::{ReloadDebouncer, DEFAULT_DEBOUNCE_NS};
 use crate::protocol::{
     DaemonStatus, DeviceStatusEntry, IpcRequest, IpcResponse, PhysicalDeviceState, TodoEntry,
+    MAX_IPC_TAP_MS,
 };
 use crate::types::{
-    InputEvent, OutBuf, OutputEvent, StateEvent, StateObserver, TimestampNs, VirtualDeviceKind,
+    InputEvent, OutBuf, OutputEvent, OutputTarget, StateEvent, StateObserver, TimestampNs,
+    VirtualDeviceKind,
 };
 
 const ALL_VDEVICES: [VirtualDeviceKind; 4] = [
@@ -102,6 +105,10 @@ pub struct DaemonState<B: DaemonBackend, O: StateObserver> {
     /// Reusable hot-path stack buffers (zero heap allocations in `process_device_events`).
     event_buf: [InputEvent; 64],
     out_buf: OutBuf<64>,
+    /// Cold-path IPC-injected timed taps (`(target, release_deadline_ns)`).
+    ipc_taps: Vec<(OutputTarget, TimestampNs)>,
+    /// Cold-path IPC-injected held button/key targets.
+    ipc_holds: Vec<OutputTarget>,
     /// Incremented whenever the set of active physical device FDs changes, so the
     /// `epoll` loop knows to sync its registered device FDs.
     fd_generation: u64,
@@ -121,6 +128,8 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
             stop_requested: false,
             event_buf: [InputEvent::new(0, 0, 0); 64],
             out_buf: OutBuf::new(),
+            ipc_taps: Vec::new(),
+            ipc_holds: Vec::new(),
             fd_generation: 0,
         }
     }
@@ -302,6 +311,9 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
     /// Releases `EVIOCGRAB` on all (or one named) physical device after clearing
     /// held virtual outputs, keeping active virtual devices alive.
     pub fn release(&mut self, device_id: Option<&str>) -> Result<(), String> {
+        if device_id.is_none() {
+            self.clear_ipc_outputs();
+        }
         let targets = self.resolve_device_indices(device_id)?;
         for idx in targets {
             self.out_buf.clear();
@@ -396,13 +408,28 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
         self.debouncer.mark_dirty(now_ns);
     }
 
-    /// Advances timer-driven translators and fires a debounced hot-reload if due.
+    /// Advances timer-driven translators, IPC tap releases, and fires a debounced hot-reload if due.
     pub fn process_tick(
         &mut self,
         now_ns: TimestampNs,
     ) -> io::Result<Option<Result<(), ConfigError>>> {
         self.out_buf.clear();
         self.active_profile.handle_tick(now_ns, &mut self.out_buf);
+
+        if !self.ipc_taps.is_empty() {
+            let mut i = 0;
+            while i < self.ipc_taps.len() {
+                if self.ipc_taps[i].1 <= now_ns {
+                    let (target, _) = self.ipc_taps.swap_remove(i);
+                    if !self.ipc_holds.contains(&target) {
+                        self.out_buf.push(target.event(0));
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+        }
+
         self.flush_out_buf()?;
 
         if self.debouncer.take_if_ready(now_ns) {
@@ -411,10 +438,10 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
         Ok(None)
     }
 
-    /// Returns the earliest deadline needed by either a timer translator or the reload debouncer.
+    /// Returns the earliest deadline needed by timer translators, IPC taps, or the reload debouncer.
     #[inline]
     pub fn next_deadline(&self) -> Option<TimestampNs> {
-        match (
+        let mut earliest = match (
             self.active_profile.next_deadline(),
             self.debouncer.next_deadline(),
         ) {
@@ -422,7 +449,11 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
             (Some(a), None) => Some(a),
             (None, Some(b)) => Some(b),
             (None, None) => None,
+        };
+        for &(_, deadline) in &self.ipc_taps {
+            earliest = Some(earliest.map_or(deadline, |e| e.min(deadline)));
         }
+        earliest
     }
 
     /// Returns the raw FDs of active FF-enabled virtual devices and the active
@@ -492,8 +523,13 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
         }
     }
 
-    /// Executes a single IPC request against the daemon state machine.
+    /// Executes a single IPC request against the daemon state machine (using timestamp 0).
     pub fn handle_ipc(&mut self, request: IpcRequest) -> IpcResponse {
+        self.handle_ipc_at(request, 0)
+    }
+
+    /// Executes a single IPC request against the daemon state machine at `now_ns`.
+    pub fn handle_ipc_at(&mut self, request: IpcRequest, now_ns: TimestampNs) -> IpcResponse {
         match request {
             IpcRequest::Hello => IpcResponse::Hello {
                 protocol_version: crate::protocol::IPC_PROTOCOL_VERSION,
@@ -533,6 +569,17 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
                 },
                 Err(message) => IpcResponse::Error { message },
             },
+            IpcRequest::Tap {
+                target,
+                duration_ms,
+            } => match self.tap_target(&target, duration_ms, now_ns) {
+                Ok(()) => IpcResponse::Ok { message: None },
+                Err(message) => IpcResponse::Error { message },
+            },
+            IpcRequest::Hold { target, active } => match self.hold_target(&target, active) {
+                Ok(()) => IpcResponse::Ok { message: None },
+                Err(message) => IpcResponse::Error { message },
+            },
             IpcRequest::Watch => IpcResponse::Error {
                 message: "watch streaming requires a live daemon socket".into(),
             },
@@ -546,7 +593,87 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
         }
     }
 
+    /// Presses a virtual button/key target for `duration_ms` and schedules its release via `timerfd`.
+    pub fn tap_target(
+        &mut self,
+        target_spec: &str,
+        duration_ms: u32,
+        now_ns: TimestampNs,
+    ) -> Result<(), String> {
+        if duration_ms == 0 || duration_ms > MAX_IPC_TAP_MS {
+            return Err(format!(
+                "tap duration_ms must be in 1..={MAX_IPC_TAP_MS}, got {duration_ms}"
+            ));
+        }
+        let target = self.resolve_active_button_target(target_spec)?;
+        let deadline = now_ns.saturating_add(u64::from(duration_ms) * 1_000_000);
+
+        if let Some((_, existing_deadline)) = self.ipc_taps.iter_mut().find(|(t, _)| *t == target) {
+            *existing_deadline = (*existing_deadline).max(deadline);
+            return Ok(());
+        }
+
+        self.ipc_taps.push((target, deadline));
+        if !self.ipc_holds.contains(&target) {
+            self.out_buf.clear();
+            self.out_buf.push(target.event(1));
+            self.flush_out_buf().map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// Press-holds (`active = true`) or releases (`active = false`) a virtual button/key target.
+    pub fn hold_target(&mut self, target_spec: &str, active: bool) -> Result<(), String> {
+        let target = self.resolve_active_button_target(target_spec)?;
+        if active {
+            if !self.ipc_holds.contains(&target) {
+                self.ipc_holds.push(target);
+                self.out_buf.clear();
+                self.out_buf.push(target.event(1));
+                self.flush_out_buf().map_err(|e| e.to_string())?;
+            }
+        } else {
+            self.ipc_holds.retain(|t| *t != target);
+            self.ipc_taps.retain(|(t, _)| *t != target);
+            self.out_buf.clear();
+            self.out_buf.push(target.event(0));
+            self.flush_out_buf().map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    fn resolve_active_button_target(&self, target_spec: &str) -> Result<OutputTarget, String> {
+        let target = parse_target_str("ipc", target_spec).map_err(|e| e.to_string())?;
+        if target.ev_type != EV_KEY {
+            return Err(format!(
+                "ipc target '{target_spec}' must be a button or key (EV_KEY), not an axis"
+            ));
+        }
+        if self.virtual_devices[target.device as usize].is_none() {
+            return Err(format!(
+                "virtual device {:?} is not active in profile '{}'",
+                target.device, self.active_profile.name
+            ));
+        }
+        Ok(target)
+    }
+
+    fn clear_ipc_outputs(&mut self) {
+        if self.ipc_taps.is_empty() && self.ipc_holds.is_empty() {
+            return;
+        }
+        self.out_buf.clear();
+        for (target, _) in self.ipc_taps.drain(..) {
+            self.out_buf.push(target.event(0));
+        }
+        for target in self.ipc_holds.drain(..) {
+            self.out_buf.push(target.event(0));
+        }
+        let _ = self.flush_out_buf();
+    }
+
     pub(crate) fn clear_all_outputs(&mut self) {
+        self.clear_ipc_outputs();
         self.out_buf.clear();
         self.active_profile
             .reset_all(&mut self.out_buf, &mut self.observer);

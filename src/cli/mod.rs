@@ -5,7 +5,7 @@ pub mod launch;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 
 use crate::cli::launch::run_launch;
 use crate::config::{default_config_dir, ConfigSet};
@@ -43,6 +43,12 @@ pub struct Cli {
     pub command: Commands,
 }
 
+#[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]
+pub enum HoldState {
+    On,
+    Off,
+}
+
 #[derive(Debug, Subcommand)]
 pub enum Commands {
     /// Start the single-instance CPit daemon.
@@ -78,6 +84,23 @@ pub enum Commands {
     /// Re-acquire EVIOCGRAB and resume routing on all or one named physical device.
     #[command(visible_alias = "resume")]
     Grab { device: Option<String> },
+
+    /// Pulse a virtual key or button target (e.g. `key:KEY_V`, `joy_btn:1`) for companion tools.
+    Tap {
+        /// Prefixed virtual output target (e.g. `key:KEY_V`, `joy_btn:1`, `gamepad_btn:A`).
+        target: String,
+        /// Pulse duration in milliseconds (1..=5000).
+        #[arg(long, default_value_t = 50)]
+        ms: u32,
+    },
+
+    /// Press-hold (`on`) or release (`off`) a virtual key or button target for companion tools.
+    Hold {
+        /// Prefixed virtual output target (e.g. `key:KEY_X`).
+        target: String,
+        /// Desired hold state (`on` or `off`).
+        state: HoldState,
+    },
 
     /// Show daemon status, active profile, virtual devices, physical device states, and pending TODOs.
     Status,
@@ -170,6 +193,20 @@ pub fn execute(cli: Cli) -> i32 {
         Commands::Reload => send_simple(&socket_path, &IpcRequest::Reload),
         Commands::Release { device } => send_simple(&socket_path, &IpcRequest::Release { device }),
         Commands::Grab { device } => send_simple(&socket_path, &IpcRequest::Grab { device }),
+        Commands::Tap { target, ms } => send_simple(
+            &socket_path,
+            &IpcRequest::Tap {
+                target,
+                duration_ms: ms,
+            },
+        ),
+        Commands::Hold { target, state } => send_simple(
+            &socket_path,
+            &IpcRequest::Hold {
+                target,
+                active: matches!(state, HoldState::On),
+            },
+        ),
         Commands::Status => match IpcClient::send(&socket_path, &IpcRequest::Status) {
             Ok(IpcResponse::Status(status)) => {
                 print!("{}", format_status(&status));

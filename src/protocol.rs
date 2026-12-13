@@ -11,6 +11,16 @@ pub const IPC_PROTOCOL_VERSION: u32 = 1;
 /// Maximum single IPC frame size (64 KiB) to prevent unbounded allocations.
 pub const MAX_FRAME_BYTES: usize = 64 * 1024;
 
+/// Default tap pulse duration (milliseconds) for `IpcRequest::Tap`.
+pub const DEFAULT_IPC_TAP_MS: u32 = 50;
+
+/// Maximum allowed tap pulse duration (milliseconds) for `IpcRequest::Tap`.
+pub const MAX_IPC_TAP_MS: u32 = 5_000;
+
+const fn default_tap_ms() -> u32 {
+    DEFAULT_IPC_TAP_MS
+}
+
 /// Request sent from a CLI or companion client to the running `cpit daemon`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
@@ -19,10 +29,25 @@ pub enum IpcRequest {
     Ping,
     Status,
     ListProfiles,
-    SwitchProfile { name: String },
+    SwitchProfile {
+        name: String,
+    },
     Reload,
-    Release { device: Option<String> },
-    Grab { device: Option<String> },
+    Release {
+        device: Option<String>,
+    },
+    Grab {
+        device: Option<String>,
+    },
+    Tap {
+        target: String,
+        #[serde(default = "default_tap_ms")]
+        duration_ms: u32,
+    },
+    Hold {
+        target: String,
+        active: bool,
+    },
     Watch,
     Stop,
 }

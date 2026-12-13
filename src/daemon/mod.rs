@@ -186,7 +186,7 @@ pub fn run_daemon_with_state(
                                 | IpcRequest::Grab { .. }
                         );
                         let prev_profile = state.active_profile().name.clone();
-                        let resp = state.handle_ipc(req);
+                        let resp = state.handle_ipc_at(req, now_ns);
                         let _ = IpcServer::reply(&mut stream, &resp);
                         if should_sync {
                             telemetry.sync_status(state.status());
