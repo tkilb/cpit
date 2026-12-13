@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::io;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -166,6 +166,7 @@ pub fn run_launch(
     let mut child_cmd = Command::new(&command[0]);
     child_cmd.args(&command[1..]);
 
+    let mut companions: Vec<Child> = Vec::new();
     if let Some(ref profile_name) = target_profile {
         if let Some(profile_ir) = config.profile(profile_name) {
             let existing = std::env::var("SDL_GAMECONTROLLER_IGNORE_DEVICES").ok();
@@ -174,12 +175,38 @@ pub fn run_launch(
             {
                 child_cmd.env("SDL_GAMECONTROLLER_IGNORE_DEVICES", ignore_val);
             }
+            for argv in &profile_ir.companions {
+                let expanded: Vec<String> = argv.iter().map(|a| expand_tilde(a)).collect();
+                match Command::new(&expanded[0])
+                    .args(&expanded[1..])
+                    .env("CPIT_SOCKET", socket_path)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::inherit())
+                    .spawn()
+                {
+                    Ok(child) => companions.push(child),
+                    Err(e) => {
+                        eprintln!(
+                            "[cpit] warning: failed to start companion '{}': {e}",
+                            expanded[0]
+                        );
+                    }
+                }
+            }
         }
     }
 
     let status = child_cmd
         .status()
-        .map_err(|e| format!("failed to execute '{}': {e}", command[0]))?;
+        .map_err(|e| format!("failed to execute '{}': {e}", command[0]));
+
+    if !no_revert {
+        for mut comp in companions {
+            let _ = comp.kill();
+            let _ = comp.wait();
+        }
+    }
 
     if switched && !no_revert {
         let _ = IpcClient::send(
@@ -190,7 +217,18 @@ pub fn run_launch(
         );
     }
 
-    Ok(status.code().unwrap_or(1))
+    Ok(status?.code().unwrap_or(1))
+}
+
+fn expand_tilde(arg: &str) -> String {
+    if let Some(rest) = arg.strip_prefix("~/") {
+        if let Ok(home) = std::env::var("HOME") {
+            if !home.is_empty() {
+                return format!("{home}/{rest}");
+            }
+        }
+    }
+    arg.to_string()
 }
 
 /// Builds a comma-separated `SDL_GAMECONTROLLER_IGNORE_DEVICES` value (`0xVVVV/0xPPPP`)

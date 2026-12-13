@@ -107,6 +107,7 @@ maps:
 - **Output Targets**: `key:KEY_*`, `mouse_btn:BTN_*`, `mouse_rel:REL_*`, `joy_btn:1..56` (or `joy_btn:BTN_*`), `joy_axis:<axis>` (`ABS_X/Y/Z/RX/RY/RZ/THROTTLE/RUDDER`, `ABS_HAT0X/Y`, `ABS_HAT1X/Y`), `gamepad_btn:A` (or `gamepad_btn:BTN_*`), `gamepad_axis:<axis>` (`ABS_X/Y/Z/RX/RY/RZ`, `ABS_HAT0X/Y`).
 - **Translators**: bare target string (shorthand `btn_to_btn`), `btn_to_btn`, `btn_to_axis`, `btn_to_rel`, `axis_to_axis`, `axis_to_btn`, `axis_to_rel`, `pedal_to_btn`, `pedal_to_numpad`, `toggle`, `pulse`, `multi`, `chord`, `combined_axis`, `thumbstick`, `shift` / `layer`.
 - **Placeholders (`todo`)**: Omit `from` (inventory placeholder) or omit `to` (inline input placeholder). Zero runtime cost; highlighted on load and in `cpit status` / `cpit todo`.
+- **Companions (`companions:`)**: Optional list of command arrays (e.g. `[[cpit-hud, run, --config, ~/.config/cpit-hud/nuclear-option.yaml]]`) automatically spawned by `cpit launch` while the profile is active and terminated when the game exits (unless `--no-revert` is passed).
 - **Response Curves** (on `axis_to_axis`, `axis_to_rel`, `combined_axis`, `thumbstick`): `curve: <gamma>` (exponent), `cubic: <0..1>` (S-curve), or `points: [[x, y], ...]` (symmetric or asymmetric piecewise).
 
 ## Steam Launch Options

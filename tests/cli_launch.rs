@@ -224,3 +224,85 @@ maps:
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn cli_launch_spawns_and_cleans_up_profile_companions() {
+    // Empty companion command array must fail validation.
+    let bad = ConfigSet::load_from_sources(&[], &[("bad", "companions:\n  - []\nmaps: []\n")]);
+    assert!(bad.is_err());
+
+    let root = unique_temp_dir("cpit_cli_companions");
+    let cfg_dir = root.join("config");
+    let sock = root.join("cpit.sock");
+    let lock = root.join("cpit.lock");
+    let marker = root.join("companion_started.txt");
+    let pid_file = root.join("companion.pid");
+    fs::create_dir_all(cfg_dir.join("devices")).unwrap();
+    fs::create_dir_all(cfg_dir.join("profiles")).unwrap();
+
+    // Companion writes its PID + $CPIT_SOCKET to marker and sleeps until terminated.
+    let comp_script = format!(
+        "echo \"$$:$CPIT_SOCKET\" > '{}'; echo $$ > '{}'; exec sleep 30",
+        marker.display(),
+        pid_file.display()
+    );
+    fs::write(
+        cfg_dir.join("profiles/sim.yaml"),
+        format!(
+            "steam_app_id: 2168680\nvirtual_devices: {{}}\ncompanions:\n  - [/bin/sh, -c, \"{}\"]\nmaps: []\n",
+            comp_script.replace('"', "\\\"")
+        ),
+    )
+    .unwrap();
+
+    let bin = env!("CARGO_BIN_EXE_cpit");
+    let launch_out = Command::new(bin)
+        .args([
+            "--config-dir",
+            cfg_dir.to_str().unwrap(),
+            "--socket",
+            sock.to_str().unwrap(),
+            "--lock",
+            lock.to_str().unwrap(),
+            "launch",
+            "--",
+            "/bin/sh",
+            "-c",
+            // Wait briefly for companion to write marker, then exit cleanly.
+            &format!(
+                "i=0; while [ ! -f '{}' ] && [ $i -lt 50 ]; do sleep 0.02; i=$((i+1)); done",
+                marker.display()
+            ),
+            "AppId=2168680",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        launch_out.status.success(),
+        "cpit launch failed: {}",
+        String::from_utf8_lossy(&launch_out.stderr)
+    );
+
+    let marker_contents = fs::read_to_string(&marker).expect("companion should have started");
+    assert!(
+        marker_contents.contains(sock.to_str().unwrap()),
+        "companion should receive CPIT_SOCKET env var, got: {marker_contents}"
+    );
+
+    // Verify companion PID is no longer alive after `cpit launch` exited.
+    let comp_pid: u32 = fs::read_to_string(&pid_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let proc_path = format!("/proc/{comp_pid}");
+    assert!(
+        !std::path::Path::new(&proc_path).exists(),
+        "companion process {comp_pid} should have been terminated on game exit"
+    );
+
+    let _ = Command::new(bin)
+        .args(["--socket", sock.to_str().unwrap(), "stop"])
+        .output();
+    let _ = fs::remove_dir_all(&root);
+}

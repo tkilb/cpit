@@ -114,6 +114,8 @@ struct RawProfileYaml {
     #[serde(default)]
     devices: BTreeMap<String, RawDeviceOverride>,
     #[serde(default)]
+    companions: Vec<Vec<String>>,
+    #[serde(default)]
     maps: Vec<RawMapEntry>,
 }
 
@@ -438,6 +440,15 @@ pub fn load_profile_from_str(
                 ff_target: ov.ff_target,
             },
         );
+    }
+
+    for (idx, argv) in raw.companions.into_iter().enumerate() {
+        if argv.is_empty() || argv[0].trim().is_empty() {
+            return Err(ConfigError::Validation(format!(
+                "profile '{name}': companions[{idx}] must be a non-empty command array"
+            )));
+        }
+        profile.companions.push(argv);
     }
 
     // Discover named layers first so `shift` / `layer` translators can resolve layer IDs.

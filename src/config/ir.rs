@@ -242,6 +242,8 @@ pub struct ProfileConfigIr {
     pub steam_app_ids: Vec<u32>,
     pub virtual_devices: VirtualDevicesConfig,
     pub device_overrides: BTreeMap<String, DeviceOverrideIr>,
+    /// Optional companion commands spawned by `cpit launch` while this profile is active.
+    pub companions: Vec<Vec<String>>,
     pub mappings: Vec<MappingIr>,
     pub placeholders: Vec<PlaceholderIr>,
 }
@@ -253,6 +255,7 @@ impl ProfileConfigIr {
             steam_app_ids: Vec::new(),
             virtual_devices: VirtualDevicesConfig::default(),
             device_overrides: BTreeMap::new(),
+            companions: Vec::new(),
             mappings: Vec::new(),
             placeholders: Vec::new(),
         }

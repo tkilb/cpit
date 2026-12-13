@@ -116,6 +116,15 @@ CPit also atomically writes the latest `TelemetrySnapshot` to `$XDG_RUNTIME_DIR/
 
 ---
 
+## Launching Companions Per Profile (`companions:`)
+
+Profiles can declare an optional `companions:` list of command arrays (with `~/` expansion and `CPIT_SOCKET` automatically injected) so `cpit launch` spawns them only while that game is running and terminates them cleanly on game exit:
+
+```yaml
+companions:
+  - [cpit-hud, run, --config, ~/.config/cpit-hud/nuclear-option.yaml]
+```
+
 ## Momentary Sim-Rig Hooks (`signal`) in YAML
 
 Any discrete button (`EV_KEY`) binding can emit a named edge-triggered `signal` event alongside or instead of a virtual device output:
