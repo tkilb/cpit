@@ -341,6 +341,7 @@ enum RawTranslator {
     Toggle(RawToggle),
     Pulse(RawPulse),
     Multi(MultiTargets),
+    Signal(LayerRef),
     Chord(TargetOrOut),
     CombinedAxis(RawCombinedAxis),
     Thumbstick(RawThumbstick),
@@ -542,7 +543,9 @@ fn lower_map_entry(
         if let Some(to_val) = entry.to {
             let items = to_val.into_vec();
             if let Some(RawTo::Target(s)) = items.first() {
-                out = Some(parse_target_str(&ctx, s)?);
+                if !s.starts_with("signal:") {
+                    out = Some(parse_target_str(&ctx, s)?);
+                }
                 target_label = Some(s.clone());
             }
         }
@@ -619,8 +622,23 @@ fn lower_map_entry(
     for item in to_items {
         let (mut spec, is_group) = match item {
             RawTo::Target(target_str) => {
-                let out = parse_target_str(&ctx, &target_str)?;
-                (TranslatorSpec::BtnToBtn { out }, false)
+                if let Some(sig_name) = target_str.strip_prefix("signal:") {
+                    let sig_name = sig_name.trim();
+                    if sig_name.is_empty() {
+                        return Err(ConfigError::Validation(format!(
+                            "{ctx}: signal target name must not be empty"
+                        )));
+                    }
+                    (
+                        TranslatorSpec::Signal {
+                            name: sig_name.to_string(),
+                        },
+                        false,
+                    )
+                } else {
+                    let out = parse_target_str(&ctx, &target_str)?;
+                    (TranslatorSpec::BtnToBtn { out }, false)
+                }
             }
             RawTo::Translator(tr) => parse_translator(profile_name, &ctx, tr, layer_ids)?,
         };
@@ -959,6 +977,20 @@ fn parse_translator(
                 )));
             }
             Ok((TranslatorSpec::Multi { targets }, false))
+        }
+        RawTranslator::Signal(sig) => {
+            let sig_name = sig.into_name();
+            if sig_name.trim().is_empty() {
+                return Err(ConfigError::Validation(format!(
+                    "{ctx}: signal name must not be empty"
+                )));
+            }
+            Ok((
+                TranslatorSpec::Signal {
+                    name: sig_name.trim().to_string(),
+                },
+                false,
+            ))
         }
         RawTranslator::Chord(t) => {
             let out = parse_target_str(ctx, &t.into_target_str())?;

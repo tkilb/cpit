@@ -52,7 +52,7 @@ virtual_devices:
   joystick: true
   keyboard: true
 maps:
-  - { from: stick.BTN_TRIGGER, to: key:KEY_SPACE }
+  - { from: stick.BTN_TRIGGER, to: [key:KEY_SPACE, signal:weapons_fire] }
   - { from: stick.BTN_THUMB, to: { toggle: { name: fire_lock, out: joy_btn:1 } } }
   - { from: stick.BTN_TOP, to: { pulse: { out: key:KEY_R, duration_ms: 25 } } }
   - { from: stick.BTN_PINKIE, to: { shift: sniper } }
@@ -169,6 +169,13 @@ maps:
     for i in 0..500u64 {
         let now = i * 1_000_000;
         out.clear();
+        profile.handle_event(
+            idx,
+            InputEvent::new(EV_KEY, BTN_TRIGGER, (i & 1) as i32),
+            now,
+            &mut out,
+            &mut telemetry_obs,
+        );
         profile.handle_event(
             idx,
             InputEvent::new(EV_KEY, BTN_THUMB, (i & 1) as i32),

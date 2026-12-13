@@ -145,6 +145,9 @@ pub enum TranslatorSpec {
     Multi {
         targets: Vec<OutputTarget>,
     },
+    Signal {
+        name: String,
+    },
     Chord {
         out: OutputTarget,
     },

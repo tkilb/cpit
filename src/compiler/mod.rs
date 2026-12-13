@@ -12,7 +12,7 @@ use crate::translators::axis::{
 use crate::translators::button::{BtnToAxis, BtnToBtn, BtnToRel};
 use crate::translators::curve::{CompiledCurve, CurveError};
 use crate::translators::group::{Chord, CombinedAxis, LayerSwitch, Thumbstick, MAX_CHORD_INPUTS};
-use crate::translators::stateful::{Multi, Pulse, Toggle, MAX_MULTI_TARGETS};
+use crate::translators::stateful::{Multi, Pulse, Signal, Toggle, MAX_MULTI_TARGETS};
 use crate::translators::Translator;
 use crate::types::{
     AxisCalibration, InputEvent, OutBuf, StateObserver, TimestampNs, VirtualDevicesConfig,
@@ -43,6 +43,11 @@ pub enum CompileError {
         translator: &'static str,
         expected: &'static str,
         got: usize,
+    },
+    InvalidInputType {
+        translator: &'static str,
+        expected: &'static str,
+        got_ev_type: u16,
     },
     TooManyMultiTargets {
         max: usize,
@@ -85,6 +90,14 @@ impl fmt::Display for CompileError {
                 expected,
                 got,
             } => write!(f, "{translator} requires {expected} input(s), got {got}"),
+            Self::InvalidInputType {
+                translator,
+                expected,
+                got_ev_type,
+            } => write!(
+                f,
+                "{translator} requires {expected} input(s), got event type 0x{got_ev_type:02x}"
+            ),
             Self::TooManyMultiTargets { max, got } => {
                 write!(
                     f,
@@ -860,6 +873,24 @@ fn compile_translator(
                 true,
                 true,
             ))
+        }
+        TranslatorSpec::Signal { name } => {
+            if n != 1 {
+                return Err(CompileError::InvalidInputCount {
+                    translator: "signal",
+                    expected: "1",
+                    got: n,
+                });
+            }
+            let ev_type = mapping.inputs[0].ev_type;
+            if ev_type != EV_KEY {
+                return Err(CompileError::InvalidInputType {
+                    translator: "signal",
+                    expected: "button (EV_KEY)",
+                    got_ev_type: ev_type,
+                });
+            }
+            Ok((Translator::Signal(Signal::new(name.clone())), false, true))
         }
         TranslatorSpec::Multi { targets } => {
             if n != 1 {

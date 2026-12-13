@@ -5,15 +5,20 @@ use std::io::{self, Read, Write};
 
 use serde::{Deserialize, Serialize};
 
+/// Current version of the CPit companion IPC wire protocol.
+pub const IPC_PROTOCOL_VERSION: u32 = 1;
+
 /// Maximum single IPC frame size (64 KiB) to prevent unbounded allocations.
 pub const MAX_FRAME_BYTES: usize = 64 * 1024;
 
-/// Request sent from a CLI client to the running `cpit daemon`.
+/// Request sent from a CLI or companion client to the running `cpit daemon`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum IpcRequest {
+    Hello,
     Ping,
     Status,
+    ListProfiles,
     SwitchProfile { name: String },
     Reload,
     Release { device: Option<String> },
@@ -64,6 +69,7 @@ pub enum TelemetryEvent {
     ProfileChanged { name: String },
     ToggleChanged { name: String, active: bool },
     LayerChanged { name: String, active: bool },
+    Signal { name: String, active: bool },
     DeviceGrabChanged { device_id: String, grabbed: bool },
     DevicesSynced,
 }
@@ -94,13 +100,25 @@ impl Default for TelemetrySnapshot {
     }
 }
 
-/// Response sent from `cpit daemon` back to a CLI client.
+/// Response sent from `cpit daemon` back to a CLI or companion client.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum IpcResponse {
-    Ok { message: Option<String> },
+    Hello {
+        protocol_version: u32,
+        version: String,
+    },
+    Ok {
+        message: Option<String>,
+    },
     Status(DaemonStatus),
-    Error { message: String },
+    Profiles {
+        active_profile: String,
+        profiles: Vec<String>,
+    },
+    Error {
+        message: String,
+    },
 }
 
 /// Writes a length-prefixed (big-endian `u32`) JSON frame to `writer`.

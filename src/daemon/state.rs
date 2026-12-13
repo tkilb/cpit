@@ -495,10 +495,18 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
     /// Executes a single IPC request against the daemon state machine.
     pub fn handle_ipc(&mut self, request: IpcRequest) -> IpcResponse {
         match request {
+            IpcRequest::Hello => IpcResponse::Hello {
+                protocol_version: crate::protocol::IPC_PROTOCOL_VERSION,
+                version: env!("CARGO_PKG_VERSION").to_string(),
+            },
             IpcRequest::Ping => IpcResponse::Ok {
                 message: Some("pong".into()),
             },
             IpcRequest::Status => IpcResponse::Status(self.status()),
+            IpcRequest::ListProfiles => IpcResponse::Profiles {
+                active_profile: self.active_profile.name.clone(),
+                profiles: self.config.profiles().keys().cloned().collect(),
+            },
             IpcRequest::SwitchProfile { name } => match self.switch_profile(&name) {
                 Ok(()) => IpcResponse::Ok {
                     message: Some(format!("switched to profile '{name}'")),

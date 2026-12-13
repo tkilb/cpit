@@ -34,6 +34,9 @@ impl StateObserver for RecordingObserver {
             StateEvent::LayerChanged { name, active } => {
                 self.events.push((format!("layer:{name}"), active));
             }
+            StateEvent::Signal { name, active } => {
+                self.events.push((format!("signal:{name}"), active));
+            }
             StateEvent::ProfileChanged { name } => {
                 self.events.push((format!("profile:{name}"), true));
             }

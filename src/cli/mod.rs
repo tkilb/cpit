@@ -66,6 +66,9 @@ pub enum Commands {
     /// Manually switch the active profile (use `idle` to release all devices).
     Profile { name: String },
 
+    /// List available profiles configured on the running daemon.
+    Profiles,
+
     /// Manually trigger a fail-safe hot-reload of the active profile.
     Reload,
 
@@ -136,6 +139,34 @@ pub fn execute(cli: Cli) -> i32 {
         Commands::Profile { name } => {
             send_simple(&socket_path, &IpcRequest::SwitchProfile { name })
         }
+        Commands::Profiles => match IpcClient::send(&socket_path, &IpcRequest::ListProfiles) {
+            Ok(IpcResponse::Profiles {
+                active_profile,
+                profiles,
+            }) => {
+                println!("Active: {active_profile}");
+                for name in profiles {
+                    let marker = if name == active_profile { "*" } else { " " };
+                    println!("{marker} {name}");
+                }
+                0
+            }
+            Ok(IpcResponse::Error { message }) => {
+                eprintln!("[cpit] error: {message}");
+                1
+            }
+            Ok(other) => {
+                eprintln!("[cpit] unexpected response: {other:?}");
+                1
+            }
+            Err(e) => {
+                eprintln!(
+                    "[cpit] daemon not reachable ({}): {e}",
+                    socket_path.display()
+                );
+                1
+            }
+        },
         Commands::Reload => send_simple(&socket_path, &IpcRequest::Reload),
         Commands::Release { device } => send_simple(&socket_path, &IpcRequest::Release { device }),
         Commands::Grab { device } => send_simple(&socket_path, &IpcRequest::Grab { device }),
@@ -319,6 +350,10 @@ pub fn format_watch_line(snapshot: &TelemetrySnapshot) -> String {
         Some(TelemetryEvent::LayerChanged { name, active }) => {
             let state = if *active { "on" } else { "off" };
             format!("[layer] {name}: {state}")
+        }
+        Some(TelemetryEvent::Signal { name, active }) => {
+            let state = if *active { "on" } else { "off" };
+            format!("[signal] {name}: {state}")
         }
         Some(TelemetryEvent::DeviceGrabChanged { device_id, grabbed }) => {
             let state = if *grabbed { "grabbed" } else { "released" };

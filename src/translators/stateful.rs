@@ -176,3 +176,49 @@ impl Multi {
         }
     }
 }
+
+/// Edge-triggered momentary telemetry signal for companion tools / sim-rig toys.
+///
+/// Emits [`StateEvent::Signal`] only on discrete press (`true`) and release (`false`)
+/// transitions, with zero heap allocations and zero virtual `uinput` output.
+#[derive(Clone, Debug)]
+pub struct Signal {
+    pub name: String,
+    active: bool,
+}
+
+impl Signal {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            active: false,
+        }
+    }
+
+    #[inline]
+    pub fn handle_button(&mut self, pressed: bool, observer: &mut dyn StateObserver) {
+        if pressed != self.active {
+            self.active = pressed;
+            observer.on_state_event(StateEvent::Signal {
+                name: &self.name,
+                active: pressed,
+            });
+        }
+    }
+
+    #[inline]
+    pub fn reset(&mut self, observer: &mut dyn StateObserver) {
+        if self.active {
+            self.active = false;
+            observer.on_state_event(StateEvent::Signal {
+                name: &self.name,
+                active: false,
+            });
+        }
+    }
+
+    #[inline]
+    pub const fn is_active(&self) -> bool {
+        self.active
+    }
+}

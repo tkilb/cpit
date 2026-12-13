@@ -81,6 +81,10 @@ enum RingMsg {
         name: InlineStr<INLINE_STR_CAP>,
         active: bool,
     },
+    Signal {
+        name: InlineStr<INLINE_STR_CAP>,
+        active: bool,
+    },
     DeviceGrab {
         device_id: InlineStr<INLINE_STR_CAP>,
         grabbed: bool,
@@ -99,6 +103,10 @@ impl RingMsg {
                 active,
             },
             StateEvent::LayerChanged { name, active } => Self::Layer {
+                name: InlineStr::from_str_trunc(name),
+                active,
+            },
+            StateEvent::Signal { name, active } => Self::Signal {
                 name: InlineStr::from_str_trunc(name),
                 active,
             },
@@ -423,6 +431,13 @@ fn apply_ring_msg(snapshot: &mut TelemetrySnapshot, msg: RingMsg) -> bool {
             }
             snapshot.last_event = Some(TelemetryEvent::LayerChanged {
                 name: name_str,
+                active,
+            });
+            true
+        }
+        RingMsg::Signal { name, active } => {
+            snapshot.last_event = Some(TelemetryEvent::Signal {
+                name: name.as_str().to_string(),
                 active,
             });
             true

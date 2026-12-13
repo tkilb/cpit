@@ -15,6 +15,7 @@
 - [x] **Phase 6**: Hot-path benchmarks (`criterion`), zero-allocation proof test, and validated sample config templates (`examples/config/`).
 - [x] **v2.1 State Telemetry**: Lock-free SPSC ring + `eventfd` `TelemetryObserver`, background worker writing atomic `$XDG_RUNTIME_DIR/cpit/state.json`, `cpit watch [--json]` NDJSON streaming, YAML `toggle` name inheritance, zero-alloc proof, and E2E tests.
 - [x] **v2.2 Force Feedback & Haptics**: Off-hot-path `cpit-ff` worker (`src/ff.rs`) forwarding `UI_FF_UPLOAD` / `UI_FF_ERASE` / `EV_FF` (`FF_GAIN`, `FF_AUTOCENTER`) via `EVIOCSFF` / `EVIOCRMFF` to the profile's single `ff_target`, V-Device FF diffing, stuck-effect cleanup on release/switch/disconnect/exit, and unit/lifecycle tests (`tests/ff.rs`).
+- [x] **v2.3 Companion IPC & Sim-Rig Signal Hooks**: `IPC_PROTOCOL_VERSION = 1`, `Hello` + `ListProfiles` IPC commands (`cpit profiles` CLI), edge-triggered zero-alloc `signal` translator (`signal:<name>` / `signal: <name>`) with compile-time `EV_KEY`-only guardrail, `TelemetryEvent::Signal` streaming, `docs/tech/companion-ipc.md`, and `tests/companion.rs` + zero-alloc proof.
 - [ ] **v3 Performance Tuning**: (1) Real-time scheduling (`CPUSchedulingPolicy=fifo` / `Nice`) & `mlockall`, (2) eliminate redundant `EAGAIN` `read()` syscalls in level-triggered `epoll` drain loop, (3) `[profile.release]` LTO/codegen-units/abort/strip in `Cargo.toml`, (4) eliminate hot-path stack zeroing & `flush_out_buf()` demux copy, (5) profile-gated evaluation of `io_uring` / `hidraw`.
 
 ## Locked Architectural Decisions

@@ -246,6 +246,7 @@ pub enum StateEvent<'a> {
     ProfileChanged { name: &'a str },
     ToggleChanged { name: &'a str, active: bool },
     LayerChanged { name: &'a str, active: bool },
+    Signal { name: &'a str, active: bool },
     DeviceGrabChanged { device_id: &'a str, grabbed: bool },
 }
 
