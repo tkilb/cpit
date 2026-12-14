@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 use crate::config::ir::{DeviceConfigIr, PlaceholderIr, ProfileConfigIr, TranslatorSpec};
 use crate::event_codes::{ABS_COUNT, EV_ABS, EV_KEY, EV_REL, KEY_COUNT, REL_COUNT};
 use crate::translators::axis::{
-    AxisToAxis, AxisToBtn, AxisToRel, BandMode, PedalToBtn, PedalToNumpad, MAX_PEDAL_BANDS,
+    AxisToAxis, AxisToBtn, AxisToRel, AxisToSignal, BandMode, PedalToBtn, PedalToNumpad,
+    MAX_PEDAL_BANDS,
 };
 use crate::translators::button::{BtnToAxis, BtnToBtn, BtnToRel};
 use crate::translators::curve::{CompiledCurve, CurveError};
@@ -351,7 +352,7 @@ impl CompiledProfile {
                     }
                 }
                 EV_ABS => {
-                    t.handle_axis(b.slot, norm_axis, now_ns, out);
+                    t.handle_axis(b.slot, norm_axis, now_ns, out, observer);
                 }
                 _ => {}
             }
@@ -763,6 +764,30 @@ fn compile_translator(
             }
             Ok((
                 Translator::AxisToBtn(AxisToBtn::new(*out, *threshold, *invert, *direction)),
+                false,
+                false,
+            ))
+        }
+        TranslatorSpec::AxisToSignal {
+            name,
+            threshold,
+            invert,
+            direction,
+        } => {
+            if n != 1 {
+                return Err(CompileError::InvalidInputCount {
+                    translator: "axis_to_signal",
+                    expected: "1",
+                    got: n,
+                });
+            }
+            Ok((
+                Translator::AxisToSignal(AxisToSignal::new(
+                    name.clone(),
+                    *threshold,
+                    *invert,
+                    *direction,
+                )),
                 false,
                 false,
             ))

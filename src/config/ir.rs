@@ -114,6 +114,12 @@ pub enum TranslatorSpec {
         invert: bool,
         direction: ThresholdDirection,
     },
+    AxisToSignal {
+        name: String,
+        threshold: f32,
+        invert: bool,
+        direction: ThresholdDirection,
+    },
     AxisToRel {
         out: OutputTarget,
         invert: bool,

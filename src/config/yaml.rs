@@ -337,6 +337,7 @@ enum RawTranslator {
     BtnToRel(RawBtnToRel),
     AxisToAxis(RawAxisToAxis),
     AxisToBtn(RawAxisToBtn),
+    AxisToSignal(RawAxisToBtn),
     AxisToRel(RawAxisToRel),
     PedalToBtn(RawPedalToBtn),
     PedalToNumpad(RawPedalToNumpad),
@@ -879,15 +880,48 @@ fn parse_translator(
             let direction = match r.direction.as_deref() {
                 None | Some("positive") => ThresholdDirection::Positive,
                 Some("negative") => ThresholdDirection::Negative,
+                Some("both") => ThresholdDirection::Both,
                 Some(other) => {
                     return Err(ConfigError::Validation(format!(
-                        "{ctx}: direction must be 'positive' or 'negative', got '{other}'"
+                        "{ctx}: direction must be 'positive', 'negative', or 'both', got '{other}'"
                     )));
                 }
             };
             Ok((
                 TranslatorSpec::AxisToBtn {
                     out,
+                    threshold: r.threshold,
+                    invert: r.invert,
+                    direction,
+                },
+                false,
+            ))
+        }
+        RawTranslator::AxisToSignal(r) => {
+            let name = r
+                .out
+                .strip_prefix("signal:")
+                .unwrap_or(&r.out)
+                .trim()
+                .to_string();
+            if name.is_empty() {
+                return Err(ConfigError::Validation(format!(
+                    "{ctx}: axis_to_signal out signal name must not be empty"
+                )));
+            }
+            let direction = match r.direction.as_deref() {
+                None | Some("positive") => ThresholdDirection::Positive,
+                Some("negative") => ThresholdDirection::Negative,
+                Some("both") => ThresholdDirection::Both,
+                Some(other) => {
+                    return Err(ConfigError::Validation(format!(
+                        "{ctx}: direction must be 'positive', 'negative', or 'both', got '{other}'"
+                    )));
+                }
+            };
+            Ok((
+                TranslatorSpec::AxisToSignal {
+                    name,
                     threshold: r.threshold,
                     invert: r.invert,
                     direction,

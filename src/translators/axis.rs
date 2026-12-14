@@ -2,7 +2,10 @@
 //! `pedal_to_btn`, `pedal_to_numpad`.
 
 use crate::translators::curve::{apply_deadzone, scale_axis, CompiledCurve};
-use crate::types::{OutBuf, OutputTarget, TimestampNs, DEFAULT_AXIS_MAX, DEFAULT_AXIS_MIN};
+use crate::types::{
+    OutBuf, OutputTarget, StateEvent, StateObserver, TimestampNs, DEFAULT_AXIS_MAX,
+    DEFAULT_AXIS_MIN,
+};
 
 /// Maximum number of discrete throttle bands in `PedalToNumpad`.
 pub const MAX_PEDAL_BANDS: usize = 16;
@@ -101,6 +104,8 @@ pub enum ThresholdDirection {
     Positive,
     /// Active when axis <= -threshold.
     Negative,
+    /// Active when |axis| >= threshold.
+    Both,
 }
 
 /// Maps a normalized bipolar axis (`[-1.0, 1.0]`) to a virtual button/key when
@@ -136,6 +141,7 @@ impl AxisToBtn {
         let pressed = match self.direction {
             ThresholdDirection::Positive => x >= self.threshold,
             ThresholdDirection::Negative => x <= -self.threshold,
+            ThresholdDirection::Both => x.abs() >= self.threshold,
         };
         if pressed != self.active {
             self.active = pressed;
@@ -148,6 +154,63 @@ impl AxisToBtn {
         if self.active {
             self.active = false;
             out.push(self.out.event(0));
+        }
+    }
+}
+
+/// Maps a normalized bipolar axis (`[-1.0, 1.0]`) to a discrete telemetry signal
+/// (`StateEvent::Signal`) when crossing a threshold, with zero heap allocations
+/// on the hot path and zero virtual `uinput` output.
+#[derive(Clone, Debug)]
+pub struct AxisToSignal {
+    pub name: String,
+    pub threshold: f32,
+    pub invert: bool,
+    pub direction: ThresholdDirection,
+    active: bool,
+}
+
+impl AxisToSignal {
+    pub fn new(
+        name: impl Into<String>,
+        threshold: f32,
+        invert: bool,
+        direction: ThresholdDirection,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            threshold,
+            invert,
+            direction,
+            active: false,
+        }
+    }
+
+    #[inline]
+    pub fn handle_axis(&mut self, norm: f32, observer: &mut dyn StateObserver) {
+        let x = if self.invert { -norm } else { norm };
+        let pressed = match self.direction {
+            ThresholdDirection::Positive => x >= self.threshold,
+            ThresholdDirection::Negative => x <= -self.threshold,
+            ThresholdDirection::Both => x.abs() >= self.threshold,
+        };
+        if pressed != self.active {
+            self.active = pressed;
+            observer.on_state_event(StateEvent::Signal {
+                name: &self.name,
+                active: pressed,
+            });
+        }
+    }
+
+    #[inline]
+    pub fn reset(&mut self, observer: &mut dyn StateObserver) {
+        if self.active {
+            self.active = false;
+            observer.on_state_event(StateEvent::Signal {
+                name: &self.name,
+                active: false,
+            });
         }
     }
 }

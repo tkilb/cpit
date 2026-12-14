@@ -9,7 +9,9 @@ pub mod curve;
 pub mod group;
 pub mod stateful;
 
-use crate::translators::axis::{AxisToAxis, AxisToBtn, AxisToRel, PedalToBtn, PedalToNumpad};
+use crate::translators::axis::{
+    AxisToAxis, AxisToBtn, AxisToRel, AxisToSignal, PedalToBtn, PedalToNumpad,
+};
 use crate::translators::button::{BtnToAxis, BtnToBtn, BtnToRel};
 use crate::translators::group::{Chord, CombinedAxis, LayerSwitch, Thumbstick};
 use crate::translators::stateful::{Multi, Pulse, Signal, Toggle};
@@ -23,6 +25,7 @@ pub enum Translator {
     BtnToRel(BtnToRel),
     AxisToAxis(AxisToAxis),
     AxisToBtn(AxisToBtn),
+    AxisToSignal(AxisToSignal),
     AxisToRel(AxisToRel),
     PedalToBtn(PedalToBtn),
     PedalToNumpad(PedalToNumpad),
@@ -62,6 +65,7 @@ impl Translator {
             // Axis-only translators ignore button inputs.
             Self::AxisToAxis(_)
             | Self::AxisToBtn(_)
+            | Self::AxisToSignal(_)
             | Self::AxisToRel(_)
             | Self::PedalToBtn(_)
             | Self::PedalToNumpad(_)
@@ -73,10 +77,18 @@ impl Translator {
 
     /// Processes a normalized bipolar axis (`EV_ABS`) event in `[-1.0, 1.0]`.
     #[inline]
-    pub fn handle_axis(&mut self, slot: u8, norm: f32, now_ns: TimestampNs, out: &mut OutBuf) {
+    pub fn handle_axis(
+        &mut self,
+        slot: u8,
+        norm: f32,
+        now_ns: TimestampNs,
+        out: &mut OutBuf,
+        observer: &mut dyn StateObserver,
+    ) {
         match self {
             Self::AxisToAxis(t) => t.handle_axis(norm, out),
             Self::AxisToBtn(t) => t.handle_axis(norm, out),
+            Self::AxisToSignal(t) => t.handle_axis(norm, observer),
             Self::AxisToRel(t) => t.handle_axis(norm, now_ns, out),
             Self::PedalToBtn(t) => t.handle_axis(norm, out),
             Self::PedalToNumpad(t) => t.handle_axis(norm, now_ns, out),
@@ -130,6 +142,7 @@ impl Translator {
             Self::BtnToRel(t) => t.reset(out),
             Self::AxisToAxis(t) => t.reset(out),
             Self::AxisToBtn(t) => t.reset(out),
+            Self::AxisToSignal(t) => t.reset(observer),
             Self::AxisToRel(t) => t.reset(out),
             Self::PedalToBtn(t) => t.reset(out),
             Self::PedalToNumpad(t) => t.reset(out),
