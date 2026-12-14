@@ -27,6 +27,7 @@ Performance ALWAYS comes first on the hot path, while keeping module boundaries 
 6. **No stuck outputs**: Every profile switch, hot-reload, or `cpit release` MUST clear all currently held virtual outputs before swapping/detaching.
 7. **Fail-safe hot-reload**: Invalid YAML or validation errors during hot-reload MUST log the error and preserve the last known-good active profile.
 8. **Preserve v2 hooks**: Keep `ff_target` / `O_RDWR` / V-Device FF descriptor hooks and `StateObserver` (for named toggles/layers) clean and unbroken.
+9. **Strictly generic, zero game-specific logic**: CPit's Rust codebase must never contain game-specific behavior, game names, hardcoded HUD/keybind assumptions, or per-title workarounds. All game-specific mappings, curves, signals, and companions belong strictly in user YAML profiles (and optional `examples/`).
 
 ## Testing Standards
 - **Unit tests**: Every translator must have thorough unit tests covering normal paths, device-level & translator-level inverts, deadzone/curve edge cases, timing/pulse with fake clocks, and `reset()` output clearing.
