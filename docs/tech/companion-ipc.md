@@ -59,6 +59,7 @@ Discover all configured profiles and the currently active profile (note: `"idle"
 | `{"cmd": "grab", "device": null}` | `{"status": "ok", "message": "grabbed"}` | Re-acquires `EVIOCGRAB` |
 | `{"cmd": "tap", "target": "key:KEY_V", "duration_ms": 50}` | `{"status": "ok", "message": null}` | Pulses a discrete `EV_KEY` target (`key:*`, `joy_btn:*`, `gamepad_btn:*`, `mouse_btn:*`) via `timerfd` (`1..=5000` ms, default 50) |
 | `{"cmd": "hold", "target": "key:KEY_X", "active": true}` | `{"status": "ok", "message": null}` | Press-holds (`true`) or releases (`false`) a discrete `EV_KEY` target; auto-cleared on profile switch, `release`, or `stop` |
+| `{"cmd": "axis_offset", "target": "joy_axis:ABS_Y", "offset": 0.05, "ttl_ms": 250}` | `{"status": "ok", "message": null}` | Adds a signed normalized offset (`-1.0..=1.0`) onto a virtual `EV_ABS` axis (blended additively with live physical stick input, clamped to `[-32767, 32767]`) with a deadman TTL (`0` clears immediately, `1..=5000` ms, default 250); auto-cleared on expiry, profile switch, `release`, or `stop` |
 | `{"cmd": "stop"}` | `{"status": "ok", "message": "stopping daemon"}` | Cleanly reverts to `idle` and exits daemon |
 
 Errors always return:

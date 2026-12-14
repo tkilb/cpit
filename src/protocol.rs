@@ -17,12 +17,22 @@ pub const DEFAULT_IPC_TAP_MS: u32 = 50;
 /// Maximum allowed tap pulse duration (milliseconds) for `IpcRequest::Tap`.
 pub const MAX_IPC_TAP_MS: u32 = 5_000;
 
+/// Default deadman TTL (milliseconds) for `IpcRequest::AxisOffset`.
+pub const DEFAULT_IPC_AXIS_TTL_MS: u32 = 250;
+
+/// Maximum allowed deadman TTL (milliseconds) for `IpcRequest::AxisOffset`.
+pub const MAX_IPC_AXIS_TTL_MS: u32 = 5_000;
+
 const fn default_tap_ms() -> u32 {
     DEFAULT_IPC_TAP_MS
 }
 
+const fn default_axis_ttl_ms() -> u32 {
+    DEFAULT_IPC_AXIS_TTL_MS
+}
+
 /// Request sent from a CLI or companion client to the running `cpit daemon`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum IpcRequest {
     Hello,
@@ -47,6 +57,14 @@ pub enum IpcRequest {
     Hold {
         target: String,
         active: bool,
+    },
+    AxisOffset {
+        target: String,
+        /// Normalized signed offset in `[-1.0, 1.0]` added to the physical axis value.
+        offset: f32,
+        /// Deadman timeout in milliseconds (`0` clears immediately, `1..=5000` auto-zeroes on expiry).
+        #[serde(default = "default_axis_ttl_ms")]
+        ttl_ms: u32,
     },
     Watch,
     Stop,

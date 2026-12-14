@@ -10,7 +10,7 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use common::FakeBackend;
+use common::{FakeBackend, FakeEvdevShared};
 use cpit::cli::format_watch_line;
 use cpit::compiler::CompileError;
 use cpit::config::validate::ConfigError;
@@ -18,6 +18,7 @@ use cpit::config::ConfigSet;
 use cpit::daemon::state::{DaemonBackend, DaemonState};
 use cpit::event_codes::*;
 use cpit::io::ipc::IpcClient;
+use cpit::io::traits::PhysicalDeviceInfo;
 use cpit::protocol::{
     read_frame, IpcRequest, IpcResponse, TelemetryEvent, TelemetrySnapshot, IPC_PROTOCOL_VERSION,
 };
@@ -433,4 +434,177 @@ maps: []
             OutputEvent::new(VirtualDeviceKind::VKeyboard, EV_KEY, KEY_X, 0),
         ]
     );
+}
+
+#[test]
+fn ipc_axis_offset_blends_clamps_expires_and_clears_on_release() {
+    let dev_yaml = r#"
+match:
+  vendor: 0x1234
+  product: 0x5678
+axes:
+  ABS_Y:
+    min: -32767
+    max: 32767
+"#;
+    let prof_yaml = r#"
+virtual_devices:
+  joystick: true
+maps:
+  - from: stick.ABS_Y
+    to:
+      axis_to_axis:
+        out: joy_axis:ABS_Y
+"#;
+    let mut backend = FakeBackend::new(vec![("stick", dev_yaml)], vec![("flight", prof_yaml)]);
+    let stick_hw = FakeEvdevShared::new(PhysicalDeviceInfo {
+        path: PathBuf::from("/dev/input/event0"),
+        vendor: 0x1234,
+        product: 0x5678,
+        name: "Test Stick".into(),
+        phys: "usb-0".into(),
+    });
+    backend.add_hardware(stick_hw.clone());
+
+    let cfg = backend.load_config().unwrap();
+    let hw = backend.hardware_infos();
+    let mut state = DaemonState::new(backend, cfg, NoopObserver);
+    state.sync_hardware(hw);
+    state.switch_profile("flight").unwrap();
+    state.backend().take_outputs();
+
+    // Validation: non-axis target, out-of-range offset, NaN, and excessive TTL are rejected.
+    assert!(matches!(
+        state.handle_ipc_at(
+            IpcRequest::AxisOffset {
+                target: "joy_btn:1".into(),
+                offset: 0.1,
+                ttl_ms: 250,
+            },
+            0,
+        ),
+        IpcResponse::Error { .. }
+    ));
+    assert!(matches!(
+        state.handle_ipc_at(
+            IpcRequest::AxisOffset {
+                target: "joy_axis:ABS_Y".into(),
+                offset: 1.5,
+                ttl_ms: 250,
+            },
+            0,
+        ),
+        IpcResponse::Error { .. }
+    ));
+    assert!(matches!(
+        state.handle_ipc_at(
+            IpcRequest::AxisOffset {
+                target: "joy_axis:ABS_Y".into(),
+                offset: f32::NAN,
+                ttl_ms: 250,
+            },
+            0,
+        ),
+        IpcResponse::Error { .. }
+    ));
+    assert!(matches!(
+        state.handle_ipc_at(
+            IpcRequest::AxisOffset {
+                target: "joy_axis:ABS_Y".into(),
+                offset: 0.1,
+                ttl_ms: 10_000,
+            },
+            0,
+        ),
+        IpcResponse::Error { .. }
+    ));
+
+    // Apply +0.10 offset at t=10ms with 250ms TTL (base=0 -> +3277).
+    assert!(matches!(
+        state.handle_ipc_at(
+            IpcRequest::AxisOffset {
+                target: "joy_axis:ABS_Y".into(),
+                offset: 0.1,
+                ttl_ms: 250,
+            },
+            10_000_000,
+        ),
+        IpcResponse::Ok { .. }
+    ));
+    assert_eq!(state.next_deadline(), Some(260_000_000));
+    assert_eq!(
+        state.backend().take_outputs(),
+        vec![OutputEvent::new(
+            VirtualDeviceKind::VJoystick,
+            EV_ABS,
+            ABS_Y,
+            3277
+        )]
+    );
+
+    // Physical stick deflects to +10000 -> blends additively to 13277.
+    stick_hw
+        .borrow_mut()
+        .push(InputEvent::new(EV_ABS, ABS_Y, 10_000));
+    state.process_device_events(0, 50_000_000).unwrap();
+    assert_eq!(
+        state.backend().take_outputs(),
+        vec![OutputEvent::new(
+            VirtualDeviceKind::VJoystick,
+            EV_ABS,
+            ABS_Y,
+            13_277
+        )]
+    );
+
+    // Physical stick deflects to +32000 -> clamps cleanly to +32767.
+    stick_hw
+        .borrow_mut()
+        .push(InputEvent::new(EV_ABS, ABS_Y, 32_000));
+    state.process_device_events(0, 100_000_000).unwrap();
+    assert_eq!(
+        state.backend().take_outputs(),
+        vec![OutputEvent::new(
+            VirtualDeviceKind::VJoystick,
+            EV_ABS,
+            ABS_Y,
+            32_767
+        )]
+    );
+
+    // Deadman TTL expires at t=260ms -> restores exact physical base (+32000)!
+    state.process_tick(260_000_000).unwrap();
+    assert_eq!(state.next_deadline(), None);
+    assert_eq!(
+        state.backend().take_outputs(),
+        vec![OutputEvent::new(
+            VirtualDeviceKind::VJoystick,
+            EV_ABS,
+            ABS_Y,
+            32_000
+        )]
+    );
+
+    // Re-apply offset and verify `release(None)` clears it back to base before reset.
+    assert!(matches!(
+        state.handle_ipc_at(
+            IpcRequest::AxisOffset {
+                target: "joy_axis:ABS_Y".into(),
+                offset: -0.2,
+                ttl_ms: 500,
+            },
+            300_000_000,
+        ),
+        IpcResponse::Ok { .. }
+    ));
+    state.backend().take_outputs();
+    state.release(None).unwrap();
+    assert_eq!(state.next_deadline(), None);
+    let released_out = state.backend().take_outputs();
+    assert!(released_out.contains(&OutputEvent::new(
+        VirtualDeviceKind::VJoystick,
+        EV_ABS,
+        ABS_Y,
+        0
+    )));
 }

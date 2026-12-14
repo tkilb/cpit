@@ -102,6 +102,18 @@ pub enum Commands {
         state: HoldState,
     },
 
+    /// Apply a temporary additive offset (`-1.0..=1.0`) to a virtual axis with a deadman TTL.
+    AxisOffset {
+        /// Prefixed virtual axis target (e.g. `joy_axis:ABS_Y`, `gamepad_axis:ABS_Y`).
+        target: String,
+        /// Normalized signed offset in `-1.0..=1.0` (`0.0` clears immediately).
+        #[arg(allow_hyphen_values = true)]
+        offset: f32,
+        /// Deadman timeout in milliseconds (`0` clears immediately, `1..=5000`).
+        #[arg(long, default_value_t = 250)]
+        ttl_ms: u32,
+    },
+
     /// Show daemon status, active profile, virtual devices, physical device states, and pending TODOs.
     Status,
 
@@ -205,6 +217,18 @@ pub fn execute(cli: Cli) -> i32 {
             &IpcRequest::Hold {
                 target,
                 active: matches!(state, HoldState::On),
+            },
+        ),
+        Commands::AxisOffset {
+            target,
+            offset,
+            ttl_ms,
+        } => send_simple(
+            &socket_path,
+            &IpcRequest::AxisOffset {
+                target,
+                offset,
+                ttl_ms,
             },
         ),
         Commands::Status => match IpcClient::send(&socket_path, &IpcRequest::Status) {

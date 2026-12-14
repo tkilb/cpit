@@ -165,6 +165,11 @@ impl<const N: usize> OutBuf<N> {
     }
 
     #[inline]
+    pub fn as_mut_slice(&mut self) -> &mut [OutputEvent] {
+        &mut self.buf[..self.len]
+    }
+
+    #[inline]
     pub fn len(&self) -> usize {
         self.len
     }

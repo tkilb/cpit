@@ -10,7 +10,7 @@ use crate::compiler::CompiledProfile;
 use crate::config::validate::ConfigError;
 use crate::config::yaml::parse_target_str;
 use crate::config::ConfigSet;
-use crate::event_codes::{ABS_COUNT, EV_KEY};
+use crate::event_codes::{ABS_COUNT, EV_ABS, EV_KEY};
 use crate::ff::DEFAULT_FF_EFFECTS_MAX;
 use crate::io::evdev::LinuxEvdev;
 use crate::io::traits::{EvdevSource, HotplugEvent, OpenMode, PhysicalDeviceInfo, UinputSink};
@@ -18,11 +18,11 @@ use crate::io::uinput::{LinuxUinput, VirtualDeviceDescriptor};
 use crate::io::watcher::{ReloadDebouncer, DEFAULT_DEBOUNCE_NS};
 use crate::protocol::{
     DaemonStatus, DeviceStatusEntry, IpcRequest, IpcResponse, PhysicalDeviceState, TodoEntry,
-    MAX_IPC_TAP_MS,
+    MAX_IPC_AXIS_TTL_MS, MAX_IPC_TAP_MS,
 };
 use crate::types::{
     InputEvent, OutBuf, OutputEvent, OutputTarget, StateEvent, StateObserver, TimestampNs,
-    VirtualDeviceKind,
+    VirtualDeviceKind, DEFAULT_AXIS_MAX, DEFAULT_AXIS_MIN,
 };
 
 const ALL_VDEVICES: [VirtualDeviceKind; 4] = [
@@ -109,6 +109,12 @@ pub struct DaemonState<B: DaemonBackend, O: StateObserver> {
     ipc_taps: Vec<(OutputTarget, TimestampNs)>,
     /// Cold-path IPC-injected held button/key targets.
     ipc_holds: Vec<OutputTarget>,
+    /// Most recent physical/profile base `EV_ABS` value per `(VirtualDeviceKind, abs_code)`.
+    last_axis_base: [[i32; ABS_COUNT]; 4],
+    /// Active IPC additive `EV_ABS` offset per `(VirtualDeviceKind, abs_code)`.
+    ipc_axis_offsets: [[i32; ABS_COUNT]; 4],
+    /// Deadman TTL deadlines for active IPC axis offsets (`(target, expiry_deadline_ns)`).
+    ipc_axis_deadlines: Vec<(OutputTarget, TimestampNs)>,
     /// Incremented whenever the set of active physical device FDs changes, so the
     /// `epoll` loop knows to sync its registered device FDs.
     fd_generation: u64,
@@ -130,6 +136,9 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
             out_buf: OutBuf::new(),
             ipc_taps: Vec::new(),
             ipc_holds: Vec::new(),
+            last_axis_base: [[0; ABS_COUNT]; 4],
+            ipc_axis_offsets: [[0; ABS_COUNT]; 4],
+            ipc_axis_deadlines: Vec::new(),
             fd_generation: 0,
         }
     }
@@ -397,6 +406,7 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
                     &mut self.observer,
                 );
             }
+            self.apply_axis_offsets_to_out_buf();
             self.flush_out_buf()?;
         }
         Ok(())
@@ -408,13 +418,14 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
         self.debouncer.mark_dirty(now_ns);
     }
 
-    /// Advances timer-driven translators, IPC tap releases, and fires a debounced hot-reload if due.
+    /// Advances timer-driven translators, IPC tap/axis-offset releases, and fires a debounced hot-reload if due.
     pub fn process_tick(
         &mut self,
         now_ns: TimestampNs,
     ) -> io::Result<Option<Result<(), ConfigError>>> {
         self.out_buf.clear();
         self.active_profile.handle_tick(now_ns, &mut self.out_buf);
+        self.apply_axis_offsets_to_out_buf();
 
         if !self.ipc_taps.is_empty() {
             let mut i = 0;
@@ -430,6 +441,24 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
             }
         }
 
+        if !self.ipc_axis_deadlines.is_empty() {
+            let mut i = 0;
+            while i < self.ipc_axis_deadlines.len() {
+                if self.ipc_axis_deadlines[i].1 <= now_ns {
+                    let (target, _) = self.ipc_axis_deadlines.swap_remove(i);
+                    let dev_idx = target.device as usize;
+                    let code_idx = target.code as usize;
+                    if code_idx < ABS_COUNT {
+                        self.ipc_axis_offsets[dev_idx][code_idx] = 0;
+                        let base = self.last_axis_base[dev_idx][code_idx];
+                        self.out_buf.push(target.event(base));
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+        }
+
         self.flush_out_buf()?;
 
         if self.debouncer.take_if_ready(now_ns) {
@@ -438,7 +467,7 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
         Ok(None)
     }
 
-    /// Returns the earliest deadline needed by timer translators, IPC taps, or the reload debouncer.
+    /// Returns the earliest deadline needed by timer translators, IPC taps/axis offsets, or the reload debouncer.
     #[inline]
     pub fn next_deadline(&self) -> Option<TimestampNs> {
         let mut earliest = match (
@@ -451,6 +480,9 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
             (None, None) => None,
         };
         for &(_, deadline) in &self.ipc_taps {
+            earliest = Some(earliest.map_or(deadline, |e| e.min(deadline)));
+        }
+        for &(_, deadline) in &self.ipc_axis_deadlines {
             earliest = Some(earliest.map_or(deadline, |e| e.min(deadline)));
         }
         earliest
@@ -580,6 +612,14 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
                 Ok(()) => IpcResponse::Ok { message: None },
                 Err(message) => IpcResponse::Error { message },
             },
+            IpcRequest::AxisOffset {
+                target,
+                offset,
+                ttl_ms,
+            } => match self.set_axis_offset(&target, offset, ttl_ms, now_ns) {
+                Ok(()) => IpcResponse::Ok { message: None },
+                Err(message) => IpcResponse::Error { message },
+            },
             IpcRequest::Watch => IpcResponse::Error {
                 message: "watch streaming requires a live daemon socket".into(),
             },
@@ -642,6 +682,106 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
         Ok(())
     }
 
+    /// Applies or clears a temporary additive offset on a virtual `EV_ABS` axis.
+    ///
+    /// Physical axis events remain live and sum with the offset (clamped to
+    /// `[DEFAULT_AXIS_MIN, DEFAULT_AXIS_MAX]`). When `ttl_ms` expires—or when
+    /// `offset == 0.0` or `ttl_ms == 0`—the axis immediately returns to the
+    /// latest physical base value.
+    pub fn set_axis_offset(
+        &mut self,
+        target_spec: &str,
+        offset: f32,
+        ttl_ms: u32,
+        now_ns: TimestampNs,
+    ) -> Result<(), String> {
+        if !offset.is_finite() || !(-1.0..=1.0).contains(&offset) {
+            return Err(format!(
+                "axis offset must be finite and in -1.0..=1.0, got {offset}"
+            ));
+        }
+        if ttl_ms > MAX_IPC_AXIS_TTL_MS {
+            return Err(format!(
+                "axis offset ttl_ms must be in 0..={MAX_IPC_AXIS_TTL_MS}, got {ttl_ms}"
+            ));
+        }
+        let target = self.resolve_active_axis_target(target_spec)?;
+        let dev_idx = target.device as usize;
+        let code_idx = target.code as usize;
+        let delta = if ttl_ms == 0 || offset == 0.0 {
+            0
+        } else {
+            (offset * DEFAULT_AXIS_MAX as f32).round() as i32
+        };
+
+        self.ipc_axis_offsets[dev_idx][code_idx] = delta;
+        if delta == 0 {
+            self.ipc_axis_deadlines.retain(|(t, _)| *t != target);
+        } else {
+            let deadline = now_ns.saturating_add(u64::from(ttl_ms) * 1_000_000);
+            if let Some((_, existing)) = self
+                .ipc_axis_deadlines
+                .iter_mut()
+                .find(|(t, _)| *t == target)
+            {
+                *existing = deadline;
+            } else {
+                self.ipc_axis_deadlines.push((target, deadline));
+            }
+        }
+
+        let base = self.last_axis_base[dev_idx][code_idx];
+        let combined = base
+            .saturating_add(delta)
+            .clamp(DEFAULT_AXIS_MIN, DEFAULT_AXIS_MAX);
+        self.out_buf.clear();
+        self.out_buf.push(target.event(combined));
+        self.flush_out_buf().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Records physical/profile base axis values and adds any active IPC axis offsets in place.
+    ///
+    /// Zero heap allocations, zero locks — safe on the hot path.
+    #[inline]
+    fn apply_axis_offsets_to_out_buf(&mut self) {
+        let has_offsets = !self.ipc_axis_deadlines.is_empty();
+        for ev in self.out_buf.as_mut_slice() {
+            if ev.ev_type == EV_ABS {
+                let dev_idx = ev.device as usize;
+                let code_idx = ev.code as usize;
+                if code_idx < ABS_COUNT {
+                    self.last_axis_base[dev_idx][code_idx] = ev.value;
+                    if has_offsets {
+                        let delta = self.ipc_axis_offsets[dev_idx][code_idx];
+                        if delta != 0 {
+                            ev.value = ev
+                                .value
+                                .saturating_add(delta)
+                                .clamp(DEFAULT_AXIS_MIN, DEFAULT_AXIS_MAX);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn resolve_active_axis_target(&self, target_spec: &str) -> Result<OutputTarget, String> {
+        let target = parse_target_str("ipc", target_spec).map_err(|e| e.to_string())?;
+        if target.ev_type != EV_ABS || (target.code as usize) >= ABS_COUNT {
+            return Err(format!(
+                "ipc target '{target_spec}' must be a virtual axis (EV_ABS)"
+            ));
+        }
+        if self.virtual_devices[target.device as usize].is_none() {
+            return Err(format!(
+                "virtual device {:?} is not active in profile '{}'",
+                target.device, self.active_profile.name
+            ));
+        }
+        Ok(target)
+    }
+
     fn resolve_active_button_target(&self, target_spec: &str) -> Result<OutputTarget, String> {
         let target = parse_target_str("ipc", target_spec).map_err(|e| e.to_string())?;
         if target.ev_type != EV_KEY {
@@ -659,7 +799,10 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
     }
 
     fn clear_ipc_outputs(&mut self) {
-        if self.ipc_taps.is_empty() && self.ipc_holds.is_empty() {
+        if self.ipc_taps.is_empty()
+            && self.ipc_holds.is_empty()
+            && self.ipc_axis_deadlines.is_empty()
+        {
             return;
         }
         self.out_buf.clear();
@@ -669,11 +812,21 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
         for target in self.ipc_holds.drain(..) {
             self.out_buf.push(target.event(0));
         }
+        for (target, _) in self.ipc_axis_deadlines.drain(..) {
+            let dev_idx = target.device as usize;
+            let code_idx = target.code as usize;
+            if code_idx < ABS_COUNT {
+                self.ipc_axis_offsets[dev_idx][code_idx] = 0;
+                let base = self.last_axis_base[dev_idx][code_idx];
+                self.out_buf.push(target.event(base));
+            }
+        }
         let _ = self.flush_out_buf();
     }
 
     pub(crate) fn clear_all_outputs(&mut self) {
         self.clear_ipc_outputs();
+        self.last_axis_base = [[0; ABS_COUNT]; 4];
         self.out_buf.clear();
         self.active_profile
             .reset_all(&mut self.out_buf, &mut self.observer);
