@@ -572,6 +572,19 @@ maps:
         )]
     );
 
+    // GetAxis returns the underlying physical base (~32000/32767), excluding active AxisOffset.
+    match state.handle_ipc_at(
+        IpcRequest::GetAxis {
+            target: "joy_axis:ABS_Y".into(),
+        },
+        110_000_000,
+    ) {
+        IpcResponse::AxisValue { value } => {
+            assert!((value - (32_000.0 / 32_767.0)).abs() < 1e-4);
+        }
+        other => panic!("expected AxisValue, got {other:?}"),
+    }
+
     // Deadman TTL expires at t=260ms -> restores exact physical base (+32000)!
     state.process_tick(260_000_000).unwrap();
     assert_eq!(state.next_deadline(), None);

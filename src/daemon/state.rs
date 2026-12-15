@@ -620,6 +620,10 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
                 Ok(()) => IpcResponse::Ok { message: None },
                 Err(message) => IpcResponse::Error { message },
             },
+            IpcRequest::GetAxis { target } => match self.get_axis_base(&target) {
+                Ok(value) => IpcResponse::AxisValue { value },
+                Err(message) => IpcResponse::Error { message },
+            },
             IpcRequest::Watch => IpcResponse::Error {
                 message: "watch streaming requires a live daemon socket".into(),
             },
@@ -738,6 +742,16 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
         self.out_buf.push(target.event(combined));
         self.flush_out_buf().map_err(|e| e.to_string())?;
         Ok(())
+    }
+
+    /// Returns the latest normalized physical/profile base value (`-1.0..=1.0`) of an active
+    /// virtual `EV_ABS` axis, excluding any active IPC `AxisOffset`.
+    pub fn get_axis_base(&self, target_spec: &str) -> Result<f32, String> {
+        let target = self.resolve_active_axis_target(target_spec)?;
+        let dev_idx = target.device as usize;
+        let code_idx = target.code as usize;
+        let base = self.last_axis_base[dev_idx][code_idx];
+        Ok((base as f32 / DEFAULT_AXIS_MAX as f32).clamp(-1.0, 1.0))
     }
 
     /// Records physical/profile base axis values and adds any active IPC axis offsets in place.

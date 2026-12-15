@@ -66,6 +66,11 @@ pub enum IpcRequest {
         #[serde(default = "default_axis_ttl_ms")]
         ttl_ms: u32,
     },
+    /// Queries the latest normalized physical/profile base value (`-1.0..=1.0`) of a virtual axis
+    /// (excluding any active `AxisOffset`).
+    GetAxis {
+        target: String,
+    },
     Watch,
     Stop,
 }
@@ -144,7 +149,7 @@ impl Default for TelemetrySnapshot {
 }
 
 /// Response sent from `cpit daemon` back to a CLI or companion client.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum IpcResponse {
     Hello {
@@ -153,6 +158,10 @@ pub enum IpcResponse {
     },
     Ok {
         message: Option<String>,
+    },
+    AxisValue {
+        /// Normalized physical/profile base value in `-1.0..=1.0` (excluding any active `AxisOffset`).
+        value: f32,
     },
     Status(DaemonStatus),
     Profiles {
