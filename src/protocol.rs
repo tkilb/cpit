@@ -60,7 +60,7 @@ pub enum IpcRequest {
     },
     AxisOffset {
         target: String,
-        /// Normalized signed offset in `[-1.0, 1.0]` added to the physical axis value.
+        /// Normalized signed offset in `[-2.0, 2.0]` added to the physical axis value (clamped to axis limits).
         offset: f32,
         /// Deadman timeout in milliseconds (`0` clears immediately, `1..=5000` auto-zeroes on expiry).
         #[serde(default = "default_axis_ttl_ms")]

@@ -699,9 +699,9 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
         ttl_ms: u32,
         now_ns: TimestampNs,
     ) -> Result<(), String> {
-        if !offset.is_finite() || !(-1.0..=1.0).contains(&offset) {
+        if !offset.is_finite() || !(-2.0..=2.0).contains(&offset) {
             return Err(format!(
-                "axis offset must be finite and in -1.0..=1.0, got {offset}"
+                "axis offset must be finite and in -2.0..=2.0, got {offset}"
             ));
         }
         if ttl_ms > MAX_IPC_AXIS_TTL_MS {

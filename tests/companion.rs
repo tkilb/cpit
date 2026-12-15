@@ -489,7 +489,7 @@ maps:
         state.handle_ipc_at(
             IpcRequest::AxisOffset {
                 target: "joy_axis:ABS_Y".into(),
-                offset: 1.5,
+                offset: 2.5,
                 ttl_ms: 250,
             },
             0,
