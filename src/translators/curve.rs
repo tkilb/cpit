@@ -12,7 +12,7 @@ pub const SYMMETRIC_LUT_LEN: usize = 129;
 /// Number of samples in the asymmetric `[-1.0, 1.0]` LUT (256 intervals).
 pub const ASYMMETRIC_LUT_LEN: usize = 257;
 
-/// Cold-path curve specification from IR / Lua config.
+/// Cold-path curve specification from IR / YAML config.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum CurveSpec {
     #[default]

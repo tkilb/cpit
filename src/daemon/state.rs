@@ -10,7 +10,7 @@ use crate::compiler::CompiledProfile;
 use crate::config::validate::ConfigError;
 use crate::config::yaml::parse_target_str;
 use crate::config::ConfigSet;
-use crate::event_codes::{ABS_COUNT, EV_ABS, EV_KEY};
+use crate::event_codes::{ABS_COUNT, EV_ABS, EV_KEY, EV_SYN, SYN_DROPPED};
 use crate::ff::DEFAULT_FF_EFFECTS_MAX;
 use crate::io::evdev::LinuxEvdev;
 use crate::io::traits::{EvdevSource, HotplugEvent, OpenMode, PhysicalDeviceInfo, UinputSink};
@@ -449,7 +449,7 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
 
     /// Hot-path input handler for a readable physical device slot.
     ///
-    /// Zero heap allocations, zero locks, zero Lua calls.
+    /// Zero heap allocations, zero locks, zero config parsing.
     pub fn process_device_events(
         &mut self,
         device_idx: usize,
@@ -482,6 +482,23 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
                     self.flush_out_buf()?;
                 }
                 let ev = self.event_buf[i];
+                if ev.ev_type == EV_SYN && ev.code == SYN_DROPPED {
+                    // Kernel event queue overflowed: clear held outputs for this device
+                    // so missed release edges can never leave stuck keys.
+                    self.apply_axis_offsets_to_out_buf();
+                    self.flush_out_buf()?;
+                    let vdevs = &mut self.virtual_devices;
+                    self.active_profile.reset_device_streaming(
+                        device_idx,
+                        &mut self.out_buf,
+                        &mut self.observer,
+                        |buf| {
+                            let _ = flush_buf_to_vdevs(vdevs, buf);
+                        },
+                    );
+                    self.flush_out_buf()?;
+                    continue;
+                }
                 self.active_profile.handle_event(
                     device_idx,
                     ev,
@@ -496,7 +513,7 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
         Ok(())
     }
 
-    /// Marks that `inotify` observed a `.lua` file change at `now_ns`.
+    /// Marks that `inotify` observed a config file change at `now_ns`.
     #[inline]
     pub fn notify_config_changed(&mut self, now_ns: TimestampNs) {
         self.debouncer.mark_dirty(now_ns);
@@ -1013,7 +1030,7 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
                 OpenMode::ReadOnly
             };
             if let Ok(source) = self.backend.open_evdev(&hw.path, mode, want_grab) {
-                // Query runtime absinfo bounds for calibration (preserving explicit Lua overrides).
+                // Query runtime absinfo bounds for calibration (preserving explicit YAML overrides).
                 for axis_code in 0..(ABS_COUNT as u16) {
                     if let Ok(Some((min, max))) = source.abs_info(axis_code) {
                         self.active_profile.devices_mut()[idx]

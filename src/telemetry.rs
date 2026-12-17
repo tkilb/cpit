@@ -197,7 +197,7 @@ impl SharedTransport {
     /// Coalesced non-blocking wakeup of the background worker thread.
     #[inline]
     fn signal(&self) {
-        if !self.notified.swap(true, Ordering::Release) {
+        if !self.notified.swap(true, Ordering::AcqRel) {
             let val: u64 = 1;
             // SAFETY: writing an 8-byte `u64` to a valid non-blocking eventfd.
             let _ = unsafe {
@@ -614,7 +614,7 @@ mod tests {
         let state_path = tmp_dir.join("state.json");
 
         let (mut obs, ctrl) = spawn_telemetry(Some(state_path.clone())).expect("spawn");
-        obs.on_state_event(StateEvent::ProfileChanged { name: "mw5" });
+        obs.on_state_event(StateEvent::ProfileChanged { name: "sim" });
         obs.on_state_event(StateEvent::LayerChanged {
             name: "precision",
             active: true,
@@ -639,7 +639,7 @@ mod tests {
         }
 
         let snap = parsed.expect("state.json should reflect telemetry updates");
-        assert_eq!(snap.profile, "mw5");
+        assert_eq!(snap.profile, "sim");
         assert!(snap.layers.contains("precision"));
         assert_eq!(snap.toggles.get("override_shutdown"), Some(&true));
         assert_eq!(

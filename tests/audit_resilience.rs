@@ -592,3 +592,58 @@ maps:
     let offset_low = state.backend().take_outputs();
     assert_eq!(offset_low.last().unwrap().value, 0);
 }
+
+#[test]
+fn aud14_syn_dropped_clears_held_device_outputs_without_stuck_keys() {
+    let prof_yaml = r#"
+virtual_devices:
+  keyboard: true
+maps:
+  - { from: stick.BTN_TRIGGER, to: key:KEY_SPACE }
+"#;
+    let mut backend = FakeBackend::new(vec![("stick", STICK_YAML)], vec![("p", prof_yaml)]);
+    let stick_hw = FakeEvdevShared::new(PhysicalDeviceInfo {
+        path: PathBuf::from("/dev/input/event1"),
+        vendor: 0x231d,
+        product: 0x0200,
+        name: "Stick".into(),
+        phys: "usb-1".into(),
+    });
+    backend.add_hardware(stick_hw.clone());
+
+    let cfg = backend.load_config().unwrap();
+    let hw = backend.hardware_infos();
+    let mut state = DaemonState::new(backend, cfg, NoopObserver);
+    state.sync_hardware(hw);
+    state.switch_profile("p").unwrap();
+
+    // Hold BTN_TRIGGER -> KEY_SPACE pressed.
+    stick_hw
+        .borrow_mut()
+        .push(InputEvent::new(EV_KEY, BTN_TRIGGER, 1));
+    state.process_device_events(0, 100).unwrap();
+    assert_eq!(
+        state.backend().take_outputs(),
+        vec![OutputEvent::new(
+            VirtualDeviceKind::VKeyboard,
+            EV_KEY,
+            KEY_SPACE,
+            1
+        )]
+    );
+
+    // Kernel injects EV_SYN / SYN_DROPPED -> daemon must release held KEY_SPACE.
+    stick_hw
+        .borrow_mut()
+        .push(InputEvent::new(EV_SYN, SYN_DROPPED, 0));
+    state.process_device_events(0, 200).unwrap();
+    assert_eq!(
+        state.backend().take_outputs(),
+        vec![OutputEvent::new(
+            VirtualDeviceKind::VKeyboard,
+            EV_KEY,
+            KEY_SPACE,
+            0
+        )]
+    );
+}

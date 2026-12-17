@@ -44,13 +44,13 @@ impl Translator {
     ///
     /// Returns `Some((layer_id, active))` if this event toggled a `LayerSwitch`.
     #[inline]
-    pub fn handle_button(
+    pub fn handle_button<O: StateObserver + ?Sized>(
         &mut self,
         slot: u8,
         pressed: bool,
         now_ns: TimestampNs,
         out: &mut OutBuf,
-        observer: &mut dyn StateObserver,
+        observer: &mut O,
     ) -> Option<(u8, bool)> {
         match self {
             Self::BtnToBtn(t) => t.handle_button(pressed, out),
@@ -77,13 +77,13 @@ impl Translator {
 
     /// Processes a normalized bipolar axis (`EV_ABS`) event in `[-1.0, 1.0]`.
     #[inline]
-    pub fn handle_axis(
+    pub fn handle_axis<O: StateObserver + ?Sized>(
         &mut self,
         slot: u8,
         norm: f32,
         now_ns: TimestampNs,
         out: &mut OutBuf,
-        observer: &mut dyn StateObserver,
+        observer: &mut O,
     ) {
         match self {
             Self::AxisToAxis(t) => t.handle_axis(norm, out),
@@ -135,7 +135,11 @@ impl Translator {
     ///
     /// Returns `Some(layer_id)` if resetting deactivated an active `LayerSwitch`.
     #[inline]
-    pub fn reset(&mut self, out: &mut OutBuf, observer: &mut dyn StateObserver) -> Option<u8> {
+    pub fn reset<O: StateObserver + ?Sized>(
+        &mut self,
+        out: &mut OutBuf,
+        observer: &mut O,
+    ) -> Option<u8> {
         match self {
             Self::BtnToBtn(t) => t.reset(out),
             Self::BtnToAxis(t) => t.reset(out),

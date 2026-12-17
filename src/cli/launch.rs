@@ -203,8 +203,7 @@ pub fn run_launch(
 
     if !no_revert {
         for mut comp in companions {
-            let _ = comp.kill();
-            let _ = comp.wait();
+            terminate_companion(&mut comp);
         }
     }
 
@@ -218,6 +217,24 @@ pub fn run_launch(
     }
 
     Ok(status?.code().unwrap_or(1))
+}
+
+/// Sends `SIGTERM` to a companion process and waits briefly for a graceful exit
+/// before falling back to `SIGKILL`.
+#[allow(unsafe_code)]
+fn terminate_companion(child: &mut Child) {
+    let pid = child.id() as libc::pid_t;
+    // SAFETY: sending `SIGTERM` to a child process spawned and owned by this process.
+    let _ = unsafe { libc::kill(pid, libc::SIGTERM) };
+    let deadline = Instant::now() + Duration::from_millis(200);
+    while Instant::now() < deadline {
+        if let Ok(Some(_)) = child.try_wait() {
+            return;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 fn expand_tilde(arg: &str) -> String {

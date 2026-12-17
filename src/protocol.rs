@@ -91,7 +91,7 @@ pub struct DeviceStatusEntry {
     pub state: PhysicalDeviceState,
 }
 
-/// Summary of a pending `todo(...)` placeholder surfaced in `cpit status`.
+/// Summary of an incomplete mapping placeholder surfaced in `cpit status`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TodoEntry {
     pub action: String,

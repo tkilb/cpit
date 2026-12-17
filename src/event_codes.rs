@@ -11,6 +11,10 @@ pub const EV_REL: u16 = 0x02;
 pub const EV_ABS: u16 = 0x03;
 pub const EV_FF: u16 = 0x15;
 
+// Sync event codes
+pub const SYN_REPORT: u16 = 0;
+pub const SYN_DROPPED: u16 = 3;
+
 // Dense dispatch array bounds (Linux kernel input-event-codes.h)
 pub const KEY_MAX: usize = 0x2ff;
 pub const REL_MAX: usize = 0x0f;

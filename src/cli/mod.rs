@@ -102,11 +102,11 @@ pub enum Commands {
         state: HoldState,
     },
 
-    /// Apply a temporary additive offset (`-1.0..=1.0`) to a virtual axis with a deadman TTL.
+    /// Apply a temporary additive offset (`-2.0..=2.0`) to a virtual axis with a deadman TTL.
     AxisOffset {
         /// Prefixed virtual axis target (e.g. `joy_axis:ABS_Y`, `gamepad_axis:ABS_Y`).
         target: String,
-        /// Normalized signed offset in `-1.0..=1.0` (`0.0` clears immediately).
+        /// Normalized signed offset in `-2.0..=2.0` (`0.0` clears immediately).
         #[arg(allow_hyphen_values = true)]
         offset: f32,
         /// Deadman timeout in milliseconds (`0` clears immediately, `1..=5000`).

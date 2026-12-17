@@ -129,10 +129,10 @@ pub trait Timer {
     fn drain(&mut self) -> io::Result<u64>;
 }
 
-/// Watches `~/.config/cpit/` for Lua file changes (`inotify` on Linux).
+/// Watches `~/.config/cpit/` for YAML file changes (`inotify` on Linux).
 pub trait ConfigWatcher {
     fn raw_fd(&self) -> RawFd;
 
-    /// Drains pending watch events and returns `true` if any `.lua` file changed.
+    /// Drains pending watch events and returns `true` if any `.yaml`/`.yml` file changed.
     fn poll_changed(&mut self) -> io::Result<bool>;
 }

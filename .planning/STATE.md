@@ -3,7 +3,7 @@
 ## Current Status
 - **Phase**: v2 Complete! (State Telemetry + Force Feedback & Haptics implemented and verified)
 - **Active Blockers**: None
-- **Next Step**: Execute the hygiene audit remediation plan ([docs/tech/audit-remediation.md](../docs/tech/audit-remediation.md), Phases A–D), then real-hardware field testing with G920 / HOTAS / Steam games (including live FF wheel/rumble and MangoHud/Waybar telemetry) and v3 performance tuning.
+- **Next Step**: Expand user documentation (use cases, features, guiding principles, and the 2-year MoltenGamepad-to-CPit journey), then real-hardware field testing with G920 / HOTAS / Steam games and remaining v3 performance tuning.
 
 ## Phase Checklist
 - [x] **Phase 0**: Requirements (`reqs.md`), architecture plan (`plan.md`), repo-native agent kit (`AGENTS.md`, `.planning/STATE.md`, `scripts/verify.sh`), and initial `docs/tech/` + `docs/user/`.

@@ -31,12 +31,12 @@ The audit identified **16 actionable items** across reliability, memory/type sou
 | **AUD-08** | Medium | Device Safety | `src/io/udev.rs:70-89`, `src/io/uinput.rs:108-115` | Self-grab feedback loop risk with `CPit V-Gamepad` (`0x045e:0x028e`) | Fixed (`tests/audit_resilience.rs`) |
 | **AUD-09** | Medium | Validation | `src/compiler/mod.rs:666-1039`, `src/config/yaml.rs:828-1099` | Missing input/output `ev_type`, disabled V-Device, `EV_REL`, and non-finite float checks | Fixed (`tests/audit_resilience.rs`) |
 | **AUD-10** | Medium | Companion IPC | `src/daemon/state.rs:718-779` | `AxisOffset`/`GetAxis` hardcode `-32767..32767` instead of per-V-Device axis range | Fixed (`tests/audit_resilience.rs`) |
-| **AUD-11** | Perf | Hot Path | `src/translators/group.rs:156` | `Thumbstick` calls libm `f32::hypot` on bounded `[-1, 1]` inputs instead of `sqrt` | Open |
-| **AUD-12** | Perf | Hot Path | `src/compiler/mod.rs:278` | `handle_event` takes `&mut dyn StateObserver`, preventing `NoopObserver` elimination | Open |
-| **AUD-13** | Perf/Sync | Concurrency | `src/telemetry.rs:199` | `notified.swap(true, Ordering::Release)` has relaxed load semantics (use `AcqRel`/`SeqCst`) | Open |
-| **AUD-14** | Low | Evdev Hygiene | `src/io/evdev.rs:205` | `SYN_DROPPED` is silently ignored instead of triggering state resync/reset | Open |
-| **AUD-15** | Low | Security | `src/io/ipc.rs:15-22` | `/tmp` fallback uses default umask instead of a `0700` per-UID directory | Open |
-| **AUD-16** | Low | Hygiene | `src/cli/launch.rs:206`, `src/cli/mod.rs:105`, `src/` comments | Companions receive `SIGKILL` directly; minor CLI help & stale Lua/game-name comments | Open |
+| **AUD-11** | Perf | Hot Path | `src/translators/group.rs:156` | `Thumbstick` calls libm `f32::hypot` on bounded `[-1, 1]` inputs instead of `sqrt` | Fixed (`src/translators/group.rs`) |
+| **AUD-12** | Perf | Hot Path | `src/compiler/mod.rs:278` | `handle_event` takes `&mut dyn StateObserver`, preventing `NoopObserver` elimination | Fixed (`src/compiler/mod.rs`) |
+| **AUD-13** | Perf/Sync | Concurrency | `src/telemetry.rs:199` | `notified.swap(true, Ordering::Release)` has relaxed load semantics (use `AcqRel`/`SeqCst`) | Fixed (`src/telemetry.rs`) |
+| **AUD-14** | Low | Evdev Hygiene | `src/io/evdev.rs:205` | `SYN_DROPPED` is silently ignored instead of triggering state resync/reset | Fixed (`tests/audit_resilience.rs`) |
+| **AUD-15** | Low | Security | `src/io/ipc.rs:15-22` | `/tmp` fallback uses default umask instead of a `0700` per-UID directory | Fixed (`src/io/ipc.rs`) |
+| **AUD-16** | Low | Hygiene | `src/cli/launch.rs:206`, `src/cli/mod.rs:105`, `src/` comments | Companions receive `SIGKILL` directly; minor CLI help & stale Lua/game-name comments | Fixed (`src/cli/`, `src/`) |
 
 *(Note: Hot-path stack zeroing, redundant `EAGAIN` `read()` in level-triggered `epoll`, and `[profile.release]` LTO/strip flags were also confirmed and are already tracked under v3 Performance Tuning in `.planning/STATE.md`.)*
 

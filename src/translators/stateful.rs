@@ -29,11 +29,11 @@ impl Toggle {
     }
 
     #[inline]
-    pub fn handle_button(
+    pub fn handle_button<O: StateObserver + ?Sized>(
         &mut self,
         pressed: bool,
         out: &mut OutBuf,
-        observer: &mut dyn StateObserver,
+        observer: &mut O,
     ) {
         let rising = pressed && !self.last_in;
         self.last_in = pressed;
@@ -50,7 +50,7 @@ impl Toggle {
     }
 
     #[inline]
-    pub fn reset(&mut self, out: &mut OutBuf, observer: &mut dyn StateObserver) {
+    pub fn reset<O: StateObserver + ?Sized>(&mut self, out: &mut OutBuf, observer: &mut O) {
         self.last_in = false;
         if self.latched {
             self.latched = false;
@@ -196,7 +196,7 @@ impl Signal {
     }
 
     #[inline]
-    pub fn handle_button(&mut self, pressed: bool, observer: &mut dyn StateObserver) {
+    pub fn handle_button<O: StateObserver + ?Sized>(&mut self, pressed: bool, observer: &mut O) {
         if pressed != self.active {
             self.active = pressed;
             observer.on_state_event(StateEvent::Signal {
@@ -207,7 +207,7 @@ impl Signal {
     }
 
     #[inline]
-    pub fn reset(&mut self, observer: &mut dyn StateObserver) {
+    pub fn reset<O: StateObserver + ?Sized>(&mut self, observer: &mut O) {
         if self.active {
             self.active = false;
             observer.on_state_event(StateEvent::Signal {

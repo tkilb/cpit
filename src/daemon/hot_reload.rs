@@ -1,7 +1,7 @@
 //! Fail-safe hot-reload orchestration for `DaemonState`.
 //!
 //! Guarantees:
-//! 1. Invalid Lua or validation errors leave the active `ConfigSet`,
+//! 1. Invalid YAML or validation errors leave the active `ConfigSet`,
 //!    `CompiledProfile`, virtual devices, and physical device grabs completely untouched.
 //! 2. Valid reloads clear all held virtual outputs before swapping in the new
 //!    compiled profile and preserve unchanged virtual device FDs.

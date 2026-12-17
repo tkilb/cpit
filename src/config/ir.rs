@@ -197,7 +197,7 @@ pub struct MappingIr {
     pub spec: TranslatorSpec,
 }
 
-/// Where a `todo(...)` placeholder was declared inside a profile.
+/// Where an incomplete mapping placeholder was declared inside a profile.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlaceholderSourceIr {
     /// Declared inline on a specific physical device input (base or named layer).
@@ -211,7 +211,7 @@ pub enum PlaceholderSourceIr {
     Inventory,
 }
 
-/// An unmapped game action placeholder (`todo(...)`) kept as cold-path metadata.
+/// An unmapped action placeholder kept as cold-path metadata.
 ///
 /// Placeholders have zero hot-path overhead and are surfaced on profile
 /// load/reload, `cpit status`, and `cpit todo [profile]`.

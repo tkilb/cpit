@@ -153,7 +153,7 @@ impl Thumbstick {
             _ => return,
         }
 
-        let r = self.raw_x.hypot(self.raw_y);
+        let r = (self.raw_x * self.raw_x + self.raw_y * self.raw_y).sqrt();
         let (out_nx, out_ny) = if r <= f32::EPSILON {
             (0.0, 0.0)
         } else {
@@ -223,10 +223,10 @@ impl LayerSwitch {
 
     /// Updates layer switch state. Returns `Some((layer_id, active))` if state changed.
     #[inline]
-    pub fn handle_button(
+    pub fn handle_button<O: StateObserver + ?Sized>(
         &mut self,
         pressed: bool,
-        observer: &mut dyn StateObserver,
+        observer: &mut O,
     ) -> Option<(u8, bool)> {
         if pressed != self.active {
             self.active = pressed;
@@ -244,7 +244,7 @@ impl LayerSwitch {
 
     /// Resets the switch state. Returns `Some(layer_id)` if it was active.
     #[inline]
-    pub fn reset(&mut self, observer: &mut dyn StateObserver) -> Option<u8> {
+    pub fn reset<O: StateObserver + ?Sized>(&mut self, observer: &mut O) -> Option<u8> {
         if self.active {
             self.active = false;
             if let Some(name) = self.name.as_deref() {

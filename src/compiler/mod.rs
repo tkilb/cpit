@@ -233,7 +233,7 @@ pub struct CompiledProfile {
     timer_translators: Vec<u16>,
     /// Bitmask of currently active layers. Bit 0 (base layer) is always set.
     active_layers_mask: u16,
-    /// Cold-path inventory of unmapped `todo(...)` placeholders (zero hot-path cost).
+    /// Cold-path inventory of unmapped placeholder entries (zero hot-path cost).
     placeholders: Vec<PlaceholderIr>,
 }
 
@@ -297,13 +297,13 @@ impl CompiledProfile {
 
     /// Hot-path event handler: zero heap allocations, zero locks, O(1) lookup.
     #[inline]
-    pub fn handle_event(
+    pub fn handle_event<O: StateObserver + ?Sized>(
         &mut self,
         device_idx: usize,
         ev: InputEvent,
         now_ns: TimestampNs,
         out: &mut OutBuf,
-        observer: &mut dyn StateObserver,
+        observer: &mut O,
     ) {
         let Some(dev) = self.devices.get(device_idx) else {
             return;
@@ -391,12 +391,12 @@ impl CompiledProfile {
         }
     }
 
-    fn apply_layer_transition(
+    fn apply_layer_transition<O: StateObserver + ?Sized>(
         &mut self,
         layer_id: u8,
         active: bool,
         out: &mut OutBuf,
-        observer: &mut dyn StateObserver,
+        observer: &mut O,
     ) {
         if layer_id == 0 || (layer_id as usize) >= MAX_LAYERS {
             return;
@@ -421,11 +421,11 @@ impl CompiledProfile {
     }
 
     /// Resets all translators belonging to `layer_id`.
-    pub fn reset_layer(
+    pub fn reset_layer<O: StateObserver + ?Sized>(
         &mut self,
         layer_id: u8,
         out: &mut OutBuf,
-        observer: &mut dyn StateObserver,
+        observer: &mut O,
     ) {
         for (idx, meta) in self.translator_meta.iter().enumerate() {
             if meta.layer_id == layer_id {
@@ -460,18 +460,15 @@ impl CompiledProfile {
     /// Clears all held virtual outputs across every translator in the profile.
     ///
     /// Called before every profile switch, hot-reload, or global `cpit release`.
-    pub fn reset_all(&mut self, out: &mut OutBuf, observer: &mut dyn StateObserver) {
+    pub fn reset_all<O: StateObserver + ?Sized>(&mut self, out: &mut OutBuf, observer: &mut O) {
         self.reset_all_streaming(out, observer, |_| {});
     }
 
     /// Streaming variant of [`Self::reset_all`] that invokes `flush` whenever `out`
     /// approaches capacity so profiles with >64 active outputs never drop a release.
-    pub fn reset_all_streaming<F>(
-        &mut self,
-        out: &mut OutBuf,
-        observer: &mut dyn StateObserver,
-        mut flush: F,
-    ) where
+    pub fn reset_all_streaming<O, F>(&mut self, out: &mut OutBuf, observer: &mut O, mut flush: F)
+    where
+        O: StateObserver + ?Sized,
         F: FnMut(&mut OutBuf),
     {
         self.active_layers_mask = 1;
@@ -486,24 +483,25 @@ impl CompiledProfile {
     /// Clears all held virtual outputs produced by translators bound to `device_idx`.
     ///
     /// Called on `cpit release <device>` or physical device hotplug disconnect.
-    pub fn reset_device(
+    pub fn reset_device<O: StateObserver + ?Sized>(
         &mut self,
         device_idx: usize,
         out: &mut OutBuf,
-        observer: &mut dyn StateObserver,
+        observer: &mut O,
     ) {
         self.reset_device_streaming(device_idx, out, observer, |_| {});
     }
 
     /// Streaming variant of [`Self::reset_device`] that invokes `flush` whenever `out`
     /// approaches capacity so large per-device resets never drop a release.
-    pub fn reset_device_streaming<F>(
+    pub fn reset_device_streaming<O, F>(
         &mut self,
         device_idx: usize,
         out: &mut OutBuf,
-        observer: &mut dyn StateObserver,
+        observer: &mut O,
         mut flush: F,
     ) where
+        O: StateObserver + ?Sized,
         F: FnMut(&mut OutBuf),
     {
         if device_idx >= MAX_PROFILE_DEVICES {

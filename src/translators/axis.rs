@@ -187,7 +187,7 @@ impl AxisToSignal {
     }
 
     #[inline]
-    pub fn handle_axis(&mut self, norm: f32, observer: &mut dyn StateObserver) {
+    pub fn handle_axis<O: StateObserver + ?Sized>(&mut self, norm: f32, observer: &mut O) {
         let x = if self.invert { -norm } else { norm };
         let pressed = match self.direction {
             ThresholdDirection::Positive => x >= self.threshold,
@@ -204,7 +204,7 @@ impl AxisToSignal {
     }
 
     #[inline]
-    pub fn reset(&mut self, observer: &mut dyn StateObserver) {
+    pub fn reset<O: StateObserver + ?Sized>(&mut self, observer: &mut O) {
         if self.active {
             self.active = false;
             observer.on_state_event(StateEvent::Signal {
@@ -377,7 +377,7 @@ pub enum BandMode {
 }
 
 /// Maps a unipolar pedal (`[0.0, 1.0]`) across up to 16 configurable throttle bands
-/// (e.g., MechWarrior 5 numpad 0–9 throttle control) with optional hysteresis.
+/// (e.g., discrete numpad 0–9 throttle control) with optional hysteresis.
 ///
 /// The band slice is heap-allocated once at compile time (`Box<[PedalBand]>`) to
 /// keep `enum Translator` compact and L1-cache-friendly on the hot path.

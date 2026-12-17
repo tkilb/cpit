@@ -13,7 +13,7 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
-use crate::event_codes::EV_SYN;
+use crate::event_codes::{EV_SYN, SYN_DROPPED};
 use crate::io::traits::{EvdevSource, OpenMode, PhysicalDeviceInfo};
 use crate::types::InputEvent;
 
@@ -202,7 +202,7 @@ impl EvdevSource for LinuxEvdev {
         let read_count = (n as usize) / core::mem::size_of::<libc::input_event>();
         let mut out_count = 0usize;
         for raw in &raw_buf[..read_count] {
-            if raw.type_ == EV_SYN {
+            if raw.type_ == EV_SYN && raw.code != SYN_DROPPED {
                 continue;
             }
             buf[out_count] = InputEvent::new(raw.type_, raw.code, raw.value);
