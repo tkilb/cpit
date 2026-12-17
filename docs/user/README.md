@@ -1,5 +1,7 @@
 # CPit User Guide
 
+> Looking for the project overview, guiding principles, and the MoltenGamepad-to-CPit story? See the top-level [README.md](../../README.md).
+>
 > **Sample Configs**: Ready-to-copy templates live in `examples/config/` (`devices/g920.yaml`, `devices/vkb_gladiator.yaml`, `profiles/mw5.yaml`, `profiles/gamepad_template.yaml`).
 
 ## Installation
@@ -104,8 +106,8 @@ maps:
 ```
 
 ### YAML Schema Quick Reference
-- **Output Targets**: `key:KEY_*`, `mouse_btn:BTN_*`, `mouse_rel:REL_*`, `joy_btn:1..56` (or `joy_btn:BTN_*`), `joy_axis:<axis>` (`ABS_X/Y/Z/RX/RY/RZ/THROTTLE/RUDDER`, `ABS_HAT0X/Y`, `ABS_HAT1X/Y`), `gamepad_btn:A` (or `gamepad_btn:BTN_*`), `gamepad_axis:<axis>` (`ABS_X/Y/Z/RX/RY/RZ`, `ABS_HAT0X/Y`).
-- **Translators**: bare target string (shorthand `btn_to_btn`), `btn_to_btn`, `btn_to_axis`, `btn_to_rel`, `axis_to_axis`, `axis_to_btn`, `axis_to_rel`, `pedal_to_btn`, `pedal_to_numpad`, `toggle`, `pulse`, `multi`, `chord`, `combined_axis`, `thumbstick`, `shift` / `layer`.
+- **Output Targets**: `key:KEY_*`, `mouse_btn:BTN_*`, `mouse_rel:REL_*`, `joy_btn:1..56` (or `joy_btn:BTN_*`), `joy_axis:<axis>` (`ABS_X/Y/Z/RX/RY/RZ/THROTTLE/RUDDER`, `ABS_HAT0X/Y`, `ABS_HAT1X/Y`), `gamepad_btn:A` (or `gamepad_btn:BTN_*`), `gamepad_axis:<axis>` (`ABS_X/Y/Z/RX/RY/RZ`, `ABS_HAT0X/Y`), `signal:<name>` (zero-alloc telemetry signal).
+- **Translators**: bare target string (shorthand `btn_to_btn` or `signal:<name>`), `btn_to_btn`, `btn_to_axis`, `btn_to_rel`, `axis_to_axis`, `axis_to_btn`, `axis_to_signal`, `axis_to_rel`, `pedal_to_btn`, `pedal_to_numpad`, `toggle`, `pulse`, `multi`, `signal`, `chord`, `combined_axis`, `thumbstick`, `shift` / `layer`.
 - **Placeholders (`todo`)**: Omit `from` (inventory placeholder) or omit `to` (inline input placeholder). Zero runtime cost; highlighted on load and in `cpit status` / `cpit todo`.
 - **Companions (`companions:`)**: Optional list of command arrays (e.g. `[[cpit-hud, run, --config, ~/.config/cpit-hud/nuclear-option.yaml]]`) automatically spawned by `cpit launch` while the profile is active and terminated when the game exits (unless `--no-revert` is passed).
 - **Response Curves** (on `axis_to_axis`, `axis_to_rel`, `combined_axis`, `thumbstick`): `curve: <gamma>` (exponent), `cubic: <0..1>` (S-curve), or `points: [[x, y], ...]` (symmetric or asymmetric piecewise).
@@ -130,11 +132,13 @@ See [launch-options.md](launch-options.md) for detailed guidance and examples on
 | `cpit daemon` | Start the single-instance CPit daemon |
 | `cpit launch [--no-revert] -- %command%` | Auto-start daemon if needed, load matching Steam App ID profile, inject `SDL_GAMECONTROLLER_IGNORE_DEVICES` for grabbed devices, run game, revert to `idle` on exit |
 | `cpit profile <name>` | Switch active profile manually (use `idle` to release everything) |
+| `cpit profiles` | List all profiles configured on the running daemon (marking the active profile) |
 | `cpit reload` | Manually hot-reload the active profile (also triggered automatically on file save) |
 | `cpit release [device]` | Release `EVIOCGRAB` on all or one physical device mid-game while keeping Virtual Devices alive |
 | `cpit grab [device]` | Re-acquire `EVIOCGRAB` and resume routing inputs |
 | `cpit tap <target> [--ms 50]` | Pulse a virtual key/button (e.g. `key:KEY_V`, `joy_btn:1`) for companion tools |
 | `cpit hold <target> <on\|off>` | Press-hold or release a virtual key/button (auto-cleared on profile switch / `release` / `stop`) |
+| `cpit axis-offset <target> <offset> [--ttl-ms 250]` | Apply a temporary additive offset (`-2.0..=2.0`) to a virtual axis with a deadman TTL (`0` clears immediately) |
 | `cpit status` | Show active profile, virtual devices, physical device grab states, and pending `todo` placeholders |
 | `cpit watch [--json]` | Stream live state transitions (profile, active layers, named toggles, device grab state); `--json` emits one full snapshot + `last_event` JSON object per line (NDJSON) |
 | `cpit todo [profile]` | List all unmapped placeholders across one or all profiles |
