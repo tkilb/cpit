@@ -1,4 +1,4 @@
-# Sample MechWarrior 5: Mercenaries profile combining VKB stick + G920 pedals.
+# Sample MechWarrior 5: Mercenaries profile combining VKB stick + Thrustmaster T-LCM pedals.
 # Steam Launch Options: `cpit launch -- %command%`
 
 steam_app_id: 784080
@@ -9,18 +9,18 @@ virtual_devices:
   mouse: false
 
 maps:
-  # Combined throttle/reverse or single-pedal throttle mapped to virtual joystick throttle
+  # Single-pedal throttle mapped to virtual joystick throttle
   - name: Throttle Axis
-    from: g920.gas
+    from: tlcm.gas
     to:
       axis_to_axis: { out: joy_axis:ABS_THROTTLE, deadzone: 0.02 }
 
   - name: Jump Jets / Brake
-    from: g920.brake
+    from: tlcm.brake
     to: { pedal_to_btn: { threshold: 0.4, out: key:KEY_SPACE } }
 
   - name: Reverse Throttle Toggle
-    from: g920.clutch
+    from: tlcm.clutch
 
   - name: Torso Twist X
     from: vkb_gladiator.ABS_X

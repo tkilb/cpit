@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-- Real-hardware field testing with G920 / HOTAS / Steam games.
+- Real-hardware field testing with HOTAS / T-LCM pedals / Steam games.
 - Remaining v3 Performance Tuning (hot-path stack-zeroing elimination, level-triggered single-read drain, real-time scheduling / `mlockall`).
 
 ## [0.2.0] - 2026-12-17

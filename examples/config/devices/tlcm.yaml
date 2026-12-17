@@ -1,0 +1,12 @@
+# Sample device config for Thrustmaster T-LCM Sim Pedals.
+# Copy to ~/.config/cpit/devices/tlcm.yaml and adjust to taste.
+
+match:
+  vendor: 0x044f
+  product: 0xb371
+  name: "Thrustmaster Sim Pedals"
+grab: true
+aliases:
+  clutch: ABS_Y
+  brake: ABS_Z
+  gas: ABS_X

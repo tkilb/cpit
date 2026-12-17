@@ -509,7 +509,7 @@ fn example_configs_in_repo_load_and_compile_cleanly() {
     let examples_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/config");
     let cfg = ConfigSet::load_from_dir(&examples_dir)
         .expect("examples/config/ YAML templates must load and validate cleanly");
-    assert!(cfg.device("g920").is_some());
+    assert!(cfg.device("tlcm").is_some());
     assert!(cfg.device("vkb_gladiator").is_some());
     assert!(cfg.profile("mw5").is_some());
     assert!(cfg.profile("gamepad_template").is_some());

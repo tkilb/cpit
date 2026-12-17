@@ -2,7 +2,7 @@
 
 > Looking for the project overview, guiding principles, Statement of AI Use, and the MoltenGamepad-to-CPit story? See the top-level [README.md](../../README.md).
 >
-> **Real-World Configs**: Ready-to-copy templates live in [examples/config/](../../examples/config/), and a full library of real daily-driver device maps (Azeron Cyborg, VKB Gladiator, WinWing Orion 2, Thrustmaster T-LCM, Logitech G920, Glove80) and 25+ game profiles is available in [tkilb/gamefiles](https://github.com/tkilb/gamefiles) (under `cpit/`).
+> **Real-World Configs**: Ready-to-copy templates live in [examples/config/](../../examples/config/), and a full library of real daily-driver device maps (Azeron Cyborg, VKB Gladiator, WinWing Orion 2, Thrustmaster T-LCM, Glove80) and 25+ game profiles is available in [tkilb/gamefiles](https://github.com/tkilb/gamefiles) (under `cpit/`).
 
 ---
 
@@ -46,23 +46,108 @@ systemctl --user enable --now cpit.service
 
 ---
 
-## 3. "Hello World" in 5 Minutes: Alien Swarm + Azeron Cyborg
+## 3. What Is Device Grabbing (`EVIOCGRAB`)?
+
+Normally on Linux, when you press a button or move a joystick, the kernel broadcasts that event to **every** program listening to `/dev/input/event*` (your desktop, Steam, and your game). If a remapper also emits a virtual key or joystick event, the game would see **both** the raw physical input and the remapped virtual input at the same time (**double input**).
+
+When CPit activates a profile, it uses the Linux kernel's `EVIOCGRAB` ioctl to **grab** each physical device (unless `grab: false` is set):
+
+- **Exclusive routing**: While grabbed, the kernel delivers that device's events *only* to CPit. Your game sees only CPit's clean virtual devices (`CPit V-Joystick`, `CPit V-Keyboard`, etc.).
+- **Safe by construction**: CPit never `chmod`s `/dev/input` or hides device nodes. Because `EVIOCGRAB` is tied to CPit's open file descriptor, the kernel **automatically releases the grab** the instant you exit the game (returning to `idle`), run `cpit release`, or even if CPit is killed or crashes.
+- **Mid-game escape hatch**: Need your physical keyboard or stick back on the desktop without closing the game? Run `cpit release` (or `cpit release <device_id>`). CPit drops the grab while keeping virtual devices alive so the game never disconnects; run `cpit grab` when ready to resume.
+- **Passive listening (`grab: false`)**: If you have a keyboard or macropad you still want to use normally on the desktop while CPit listens for a few hotkeys, set `grab: false` in its device config (or per-profile under `devices:`).
+
+---
+
+## 4. "Hello World" in 5 Minutes: Alien Swarm + Azeron Cyborg
 
 If this is your first time using CPit, **Alien Swarm** (100% free on Steam, App ID `630`—or **Alien Swarm: Reactive Drop**, also free, App ID `563560`) is a great zero-risk "Hello World" to verify your pipeline end-to-end.
 
 Below is a real-world walkthrough using an **Azeron Cyborg Keypad**, which also demonstrates how CPit handles devices with non-standard button codes via `KEY(###)` and human-readable `aliases:`.
 
-### Step 1: Discover Your Device Name & Event Codes
+### Step 1: Discover Your Device (`udev` & `evtest`)
 
-Install `evtest` (e.g. `sudo pacman -S evtest` or `sudo apt install evtest`) and run it:
+Before writing a device YAML file, you need two things: how to **match** the device (`name`, `vendor`/`product`, or `phys`) and what **event codes** its buttons and axes emit.
+
+#### A. Find Your Device Node & `udev` Metadata
+
+List readable USB input symlinks to see which `/dev/input/event*` node corresponds to your controller:
+
+```bash
+ls -l /dev/input/by-id/
+```
+
+Example output:
+```text
+usb-Azeron_LTD_Azeron_Keypad-event-joystick -> ../event12
+usb-Thrustmaster_Thrustmaster_Sim_Pedals-event-joystick -> ../event15
+```
+
+Inspect its `udev` properties (vendor/product IDs, device name, and permissions) with `udevadm`:
+
+```bash
+udevadm info --query=all --name=/dev/input/event12
+```
+
+Look for lines like:
+```text
+E: ID_VENDOR_ID=16d0
+E: ID_MODEL_ID=10bc
+E: NAME="Azeron LTD Azeron Keypad"
+```
+
+You can also list all USB `vendor:product` hex pairs at a glance with `lsusb`, or inspect parent USB attributes (helpful if you ever write a custom `udev` rule) with:
+
+```bash
+udevadm info --attribute-walk --name=/dev/input/event12
+```
+
+#### B. Read Live Button & Axis Codes with `evtest`
+
+Install `evtest` if you don't have it yet:
+
+```bash
+# Arch / CachyOS / Manjaro
+sudo pacman -S evtest
+
+# Debian / Ubuntu / Pop!_OS
+sudo apt install evtest
+
+# Fedora / Bazzite
+sudo dnf install evtest
+```
+
+Run `evtest` (if CPit is currently grabbing the device, run `cpit release` first so `evtest` can see live events):
 
 ```bash
 evtest
 ```
 
-Select your device from the list. Note two things from the header:
-- The **Device name** (e.g., `Azeron LTD Azeron Keypad`) and/or **Vendor / Product** hex IDs (e.g., `0x046d` / `0xc262`).
-- As you press buttons or move axes, `evtest` prints lines like `type 1 (EV_KEY), code 713 (?), value 1` or `type 3 (EV_ABS), code 0 (ABS_X)`. Unnamed high-numbered buttons work directly in CPit as `KEY(713)`!
+Pick your device number from the menu (or pass the path directly, e.g. `evtest /dev/input/event12`). `evtest` prints a header followed by live events as you press buttons or move axes:
+
+```text
+Input device ID: bus 0x3 vendor 0x044f product 0xb371 version 0x111
+Input device name: "Thrustmaster Sim Pedals"
+Supported events:
+  Event type 3 (EV_ABS)
+    Event code 0 (ABS_X)
+      Min        0
+      Max    65535
+...
+Testing ... (interrupt to exit)
+Event: time 1734460001.123456, type 1 (EV_KEY), code 288 (BTN_TRIGGER), value 1
+Event: time 1734460001.456789, type 1 (EV_KEY), code 713 (?), value 1
+Event: time 1734460001.789012, type 3 (EV_ABS), code 0 (ABS_X), value 32768
+```
+
+How to read that into your CPit device YAML:
+- `vendor 0x044f product 0xb371` → `match: { vendor: 0x044f, product: 0xb371 }`
+- `Input device name: "Azeron LTD Azeron Keypad"` → `match: { name: "Azeron LTD Azeron Keypad" }`
+- `type 1 (EV_KEY), code 288 (BTN_TRIGGER)` → use `BTN_TRIGGER`
+- `type 1 (EV_KEY), code 713 (?)` (unnamed high-numbered button) → use raw numeric syntax `KEY(713)`
+- `type 3 (EV_ABS), code 0 (ABS_X)` → use `ABS_X` (if the value *decreases* when you press a pedal, set `axes: { ABS_X: { invert: true } }`)
+
+Press `Ctrl-C` to exit `evtest`.
 
 ### Step 2: Create a Device Config (`~/.config/cpit/devices/cyborg.yaml`)
 
@@ -152,7 +237,7 @@ maps:
 
 ---
 
-## 4. Free Flight Sim Use Case (HOTAS + Pedals + Curves)
+## 5. Free Flight Sim Use Case (HOTAS + Pedals + Curves)
 
 If you want to test multi-device merging, DirectInput virtual joystick projection, response curves, and shift layers without buying a sim first, three great free options work well on Linux:
 
@@ -160,7 +245,7 @@ If you want to test multi-device merging, DirectInput virtual joystick projectio
 - **DCS World Steam Edition** — Free-to-play on Steam (`steam_app_id: 223750`), includes the TF-51D Mustang and Su-25T Frogfoot for free.
 - **War Thunder** — Free-to-play on Steam (`steam_app_id: 236390`), Linux-native with full Simulator Battles HOTAS/rudder support.
 
-Here is a complete multi-device pattern merging a joystick (`vkb_gladiator`) and dual racing/rudder pedals (`g920`) into a single `CPit V-Joystick`:
+Here is a complete multi-device pattern merging a joystick (`vkb_gladiator`) and Thrustmaster T-LCM sim pedals (`tlcm`) into a single `CPit V-Joystick`:
 
 ```yaml
 # ~/.config/cpit/profiles/flight-sim.yaml
@@ -186,8 +271,8 @@ maps:
 
   # Axis Merging: combine left (clutch) + right (gas) pedals into a single centered rudder axis
   - name: Rudder (Combined Pedals)
-    neg: g920.clutch
-    pos: g920.gas
+    neg: tlcm.clutch
+    pos: tlcm.gas
     to:
       combined_axis: { out: joy_axis:ABS_RZ, deadzone: 0.03, curve: 1.5 }
 
@@ -222,13 +307,13 @@ cpit launch --profile flight-sim -- fgfs
 
 ---
 
-## 5. Configuration Layout & YAML Reference
+## 6. Configuration Layout & YAML Reference
 
 ```text
 ~/.config/cpit/
 ├── devices/
 │   ├── cyborg.yaml        # Device id defaults to filename stem ("cyborg")
-│   ├── g920.yaml
+│   ├── tlcm.yaml
 │   └── vkb_gladiator.yaml
 └── profiles/
     ├── alien-swarm.yaml   # Matched by name or steam_app_id
@@ -264,7 +349,7 @@ cpit launch --profile flight-sim -- fgfs
 
 ---
 
-## 6. Steam Launch Options & Wrapper Co-Existence
+## 7. Steam Launch Options & Wrapper Co-Existence
 
 In Steam → Game Properties → Launch Options:
 
@@ -282,7 +367,7 @@ See [launch-options.md](launch-options.md) for detailed examples combining CPit 
 
 ---
 
-## 7. CLI Quick Reference
+## 8. CLI Quick Reference
 
 | Command | Description |
 | :--- | :--- |
@@ -304,7 +389,7 @@ See [launch-options.md](launch-options.md) for detailed examples combining CPit 
 
 ---
 
-## 8. State Telemetry (`state.json` & `cpit watch`)
+## 9. State Telemetry (`state.json` & `cpit watch`)
 
 While `cpit daemon` is running, it atomically updates `$XDG_RUNTIME_DIR/cpit/state.json` (overrideable with `--state-file`) on every discrete state change (profile switch, named `toggle` flip, `layer`/`shift` activation, `signal` edge, or device `grab`/`release`) and removes it on clean exit:
 
@@ -324,20 +409,20 @@ While `cpit daemon` is running, it atomically updates `$XDG_RUNTIME_DIR/cpit/sta
 
 ---
 
-## 9. Force Feedback & Haptics
+## 10. Force Feedback & Haptics
 
-Set `ff_target: true` on a physical wheel or gamepad in its device config (e.g. `devices/g920.yaml`) or in a profile's `devices:` override block (at most one `ff_target: true` per profile):
+Set `ff_target: true` on a physical Force Feedback wheel, stick, or gamepad in its device config (e.g. `devices/gamepad.yaml`) or in a profile's `devices:` override block (at most one `ff_target: true` per profile):
 
 ```yaml
 devices:
-  g920: { ff_target: true }
+  gamepad: { ff_target: true }
 ```
 
 When active, `CPit V-Joystick` and `CPit V-Gamepad` advertise full Force Feedback capabilities and forward game rumble/wheel effects (`UI_FF_UPLOAD`, `UI_FF_ERASE`, `EV_FF`, `FF_GAIN`, `FF_AUTOCENTER`) on a dedicated background thread (`cpit-ff`) without stalling input latency. Active effects are automatically stopped and erased on profile switch, `cpit release`, disconnect, or daemon exit.
 
 ---
 
-## 10. Troubleshooting
+## 11. Troubleshooting
 
 - **`Permission denied` opening `/dev/uinput` or `/dev/input/event*`**: Verify your user is in the `input` group (`groups`), your `udev` rule for `/dev/uinput` is active (`ls -l /dev/uinput`), and you logged out/back in after running `usermod`.
 - **Game sees BOTH the physical device and CPit's virtual device (double input)**:
