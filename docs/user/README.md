@@ -6,9 +6,33 @@
 
 ---
 
+## 0. The Mental Model: Devices vs. Profiles (Read This First!)
+
+If you're new to Linux or controller remapping, CPit splits your configuration into **two simple folders** inside `~/.config/cpit/`:
+
+```text
+~/.config/cpit/
+├── devices/    ← "What hardware is plugged into my PC?" (write ONCE per controller)
+└── profiles/   ← "What should my controllers do in THIS game?" (write ONE per game)
+```
+
+- **Device files (`devices/*.yaml`)** describe a physical piece of hardware you own—like your joystick, pedals, or keypad. You set each one up **once** and rarely touch it again. It tells CPit:
+  1. How to recognize the hardware when it's plugged in (`match:`),
+  2. Any hardware quirks, like a pedal that reads backwards (`axes:`), and
+  3. Friendly nicknames for its buttons and pedals (`aliases:`) so you can write `tlcm.gas` or `cyborg.pe` instead of cryptic numbers like `KEY(710)`.
+- **Profile files (`profiles/*.yaml`)** describe **one game** (like `alien-swarm.yaml` or `flight-sim.yaml`). A profile picks which virtual controller(s) the game should see (`virtual_devices:`), links to the game's Steam App ID (`steam_app_id:`), and maps your friendly device nicknames to in-game buttons and axes (`maps:`).
+
+**Why split them?** Because if you play 20 games with the same pedals or keypad, you never have to look up button numbers again—and if you ever fix an inverted axis, you fix it **once** in `devices/` and all 20 game profiles inherit the fix automatically.
+
+---
+
 ## 1. Prerequisites & Linux Permissions (One-Time Setup)
 
-CPit reads physical `/dev/input/event*` devices (using `EVIOCGRAB`, never `chmod`) and creates virtual devices through `/dev/uinput`. On most Linux distributions, your user needs permission to access both:
+CPit reads physical controllers from `/dev/input/event*` and creates virtual controllers through `/dev/uinput`.
+
+> **On Bazzite / SteamOS?** Gaming-focused distros like Bazzite usually configure `/dev/uinput` and controller permissions out of the box. You can check by opening a terminal and running `ls -l /dev/uinput`—if your user can read/write it (or you are already in the `input` group via `groups`), you can skip straight to [Installation](#2-installation)!
+
+On standard Linux distros (Arch, Ubuntu, Fedora, etc.), run these one-time commands:
 
 1. **Add your user to the `input` group**:
    ```bash
@@ -121,8 +145,11 @@ sudo pacman -S evtest
 # Debian / Ubuntu / Pop!_OS
 sudo apt install evtest
 
-# Fedora / Bazzite
+# Fedora
 sudo dnf install evtest
+
+# Bazzite / Fedora Atomic (check if already installed with `which evtest`)
+rpm-ostree install evtest # or run inside a distrobox container
 ```
 
 Run `evtest` (if CPit is currently grabbing the device, run `cpit release` first so `evtest` can see live events):
