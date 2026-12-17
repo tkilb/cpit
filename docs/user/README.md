@@ -48,14 +48,22 @@ systemctl --user enable --now cpit.service
 
 ## 3. What Is Device Grabbing (`EVIOCGRAB`)?
 
-Normally on Linux, when you press a button or move a joystick, the kernel broadcasts that event to **every** program listening to `/dev/input/event*` (your desktop, Steam, and your game). If a remapper also emits a virtual key or joystick event, the game would see **both** the raw physical input and the remapped virtual input at the same time (**double input**).
+Normally on Linux, when you press a button or move a joystick, the kernel broadcasts that event to **every** program listening to `/dev/input/event*` (your desktop, Steam, and your game). If a remapper also emits a virtual key or joystick event, the game sees **both** the raw physical input and the remapped virtual input at the same time (**double input**).
 
-When CPit activates a profile, it uses the Linux kernel's `EVIOCGRAB` ioctl to **grab** each physical device (unless `grab: false` is set):
+When CPit activates a profile, it uses the Linux kernel's `EVIOCGRAB` ioctl to **grab** each physical device (unless `grab: false` is set).
 
-- **Exclusive routing**: While grabbed, the kernel delivers that device's events *only* to CPit. Your game sees only CPit's clean virtual devices (`CPit V-Joystick`, `CPit V-Keyboard`, etc.).
-- **Safe by construction**: CPit never `chmod`s `/dev/input` or hides device nodes. Because `EVIOCGRAB` is tied to CPit's open file descriptor, the kernel **automatically releases the grab** the instant you exit the game (returning to `idle`), run `cpit release`, or even if CPit is killed or crashes.
-- **Mid-game escape hatch**: Need your physical keyboard or stick back on the desktop without closing the game? Run `cpit release` (or `cpit release <device_id>`). CPit drops the grab while keeping virtual devices alive so the game never disconnects; run `cpit grab` when ready to resume.
-- **Passive listening (`grab: false`)**: If you have a keyboard or macropad you still want to use normally on the desktop while CPit listens for a few hotkeys, set `grab: false` in its device config (or per-profile under `devices:`).
+### Why Grabbing Dedicated Controllers Is Helpful
+- **Eliminates double inputs**: While grabbed, the kernel delivers that device's events *only* to CPit. Your game sees only CPit's clean virtual devices (`CPit V-Joystick`, `CPit V-Keyboard`, etc.).
+- **Keeps finicky games happy**: Many native and Proton games get confused by 3+ USB controllers, raw pedals, or unnamed high-numbered buttons. Grabbing hides the raw hardware so the game only sees the clean virtual device(s) you chose in `virtual_devices:`.
+- **Prevents desktop bleed-through**: Stray stick, throttle, or keypad presses won't accidentally trigger desktop shortcuts or browser actions in the background.
+- **Safe by construction**: CPit never `chmod`s `/dev/input` or hides device nodes. Because `EVIOCGRAB` is tied to CPit's open file descriptor, the kernel **automatically releases the grab** the instant you exit the game (returning to `idle`), run `cpit release`, or even if CPit crashes or is killed.
+
+> **WARNING — Never grab your primary desktop keyboard or mouse!**  
+> Only use `grab: true` (the default) on dedicated gaming peripherals (joysticks, throttles, pedals, wheels, gamepads, or gaming keypads like an Azeron Cyborg). If you grab your **main desktop keyboard or mouse**, your desktop and terminal will stop receiving input from them while the profile is active—so you won't be able to type `cpit release` or Alt-Tab!  
+> If you want CPit to listen to hotkeys on your everyday keyboard or mouse, **always set `grab: false`** in its device config (or under the profile's `devices:` override).
+
+### Mid-Game Escape Hatch (`cpit release` / `cpit grab`)
+Need a grabbed peripheral back on the desktop without closing the game? Run `cpit release` (or `cpit release <device_id>`). CPit clears held virtual outputs and drops `EVIOCGRAB` while keeping virtual devices alive so the game never disconnects; run `cpit grab` when ready to resume.
 
 ---
 
