@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  verify:
+    name: Format, Clippy, Tests & Bench Compile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Run verify.sh
+        run: ./scripts/verify.sh
+      - name: Verify benchmarks compile
+        run: cargo bench --no-run
+
+  miri:
+    name: Miri (Lock-Free Telemetry Ring & InlineStr)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: miri
+      - name: Run Miri on pure-Rust unsafe telemetry primitives
+        run: |
+          cargo +nightly miri test --lib telemetry::tests::inline_str_handles_ascii_and_utf8_truncation
+          cargo +nightly miri test --lib telemetry::tests::spsc_ring_fifo_wraparound_and_full
+
+  audit:
+    name: Security Advisory Audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: rustsec/audit-check@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
