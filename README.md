@@ -122,6 +122,10 @@ cpit launch -- %command%
 - **Sample Config Templates**: [examples/config/](examples/config/)
 - **Real-World Production Configs** (10+ devices & 25+ game profiles): [tkilb/gamefiles](https://github.com/tkilb/gamefiles) (`cpit/`)
 
+## Pay It Forward
+
+I don't accept donations—if CPit helped you out, please [pay it forward](docs/pay-it-forward.md) to your favorite charity and make the world a better place.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
