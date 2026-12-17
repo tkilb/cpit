@@ -2,6 +2,8 @@
 
 **High-performance Linux input remapping daemon, virtual sim-rig multiplexer, and Steam launcher written in Rust.**
 
+> **Documentation Site**: Browse searchable docs at **[tkilb.github.io/cpit](https://tkilb.github.io/cpit/)** (built with `mdBook` directly from `docs/`).
+
 CPit merges arbitrary physical Linux `evdev` devices—HOTAS sticks, throttles, racing wheels, dual pedals, button boxes, gamepads, and keyboards—into clean, profile-driven virtual `uinput` devices with sub-microsecond latency, precompiled response curves, Force Feedback passthrough, live hot-reload, and one-line Steam launch integration.
 
 ---
@@ -109,6 +111,7 @@ cpit launch -- %command%
 
 ## Documentation
 
+- **Searchable Docs Site (`mdBook`)**: [tkilb.github.io/cpit](https://tkilb.github.io/cpit/)
 - **User Guide & YAML Reference**: [docs/user/README.md](docs/user/README.md)
 - **Steam & Wrapper Launch Options** (`gamescope`, `mangohud`, `gamemoderun`, Lutris, Heroic): [docs/user/launch-options.md](docs/user/launch-options.md)
 - **Technical Architecture & Benchmarks**: [docs/tech/architecture.md](docs/tech/architecture.md)
