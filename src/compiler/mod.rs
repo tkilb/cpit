@@ -6,10 +6,7 @@ use std::collections::BTreeMap;
 
 use crate::config::ir::{DeviceConfigIr, PlaceholderIr, ProfileConfigIr, TranslatorSpec};
 use crate::event_codes::{ABS_COUNT, EV_ABS, EV_KEY, EV_REL, KEY_COUNT, REL_COUNT};
-use crate::translators::axis::{
-    AxisToAxis, AxisToBtn, AxisToRel, AxisToSignal, BandMode, PedalToBtn, PedalToNumpad,
-    MAX_PEDAL_BANDS,
-};
+use crate::translators::axis::{AxisToAxis, AxisToBtn, AxisToRel, AxisToSignal, PedalToBtn};
 use crate::translators::button::{BtnToAxis, BtnToBtn, BtnToRel};
 use crate::translators::curve::{CompiledCurve, CurveError};
 use crate::translators::group::{Chord, CombinedAxis, LayerSwitch, Thumbstick, MAX_CHORD_INPUTS};
@@ -67,11 +64,6 @@ pub enum CompileError {
         max: usize,
         got: usize,
     },
-    TooManyPedalBands {
-        max: usize,
-        got: usize,
-    },
-    EmptyPedalBands,
     InvalidDeadzone,
     Curve(CurveError),
     TooManyTranslators,
@@ -133,10 +125,6 @@ impl fmt::Display for CompileError {
                     "multi translator supports at most {max} targets, got {got}"
                 )
             }
-            Self::TooManyPedalBands { max, got } => {
-                write!(f, "pedal_to_numpad supports at most {max} bands, got {got}")
-            }
-            Self::EmptyPedalBands => write!(f, "pedal_to_numpad requires at least 1 band"),
             Self::InvalidDeadzone => {
                 write!(
                     f,
@@ -434,7 +422,7 @@ impl CompiledProfile {
         }
     }
 
-    /// Advances all timer-driven translators (`Pulse`, `AxisToRel`, `BtnToRel`, `PedalToNumpad`).
+    /// Advances all timer-driven translators (`Pulse`, `AxisToRel`, `BtnToRel`).
     #[inline]
     pub fn handle_tick(&mut self, now_ns: TimestampNs, out: &mut OutBuf) {
         for &idx in &self.timer_translators {
@@ -979,48 +967,6 @@ fn compile_translator(
             Ok((
                 Translator::PedalToBtn(PedalToBtn::new(*out, *threshold, *invert)),
                 false,
-                false,
-            ))
-        }
-        TranslatorSpec::PedalToNumpad {
-            bands,
-            invert,
-            hysteresis,
-            mode,
-        } => {
-            if n != 1 {
-                return Err(CompileError::InvalidInputCount {
-                    translator: "pedal_to_numpad",
-                    expected: "1",
-                    got: n,
-                });
-            }
-            validate_inputs_ev_type("pedal_to_numpad", &mapping.inputs, EV_ABS, "axis (EV_ABS)")?;
-            validate_finite("pedal_to_numpad", "hysteresis", *hysteresis)?;
-            if bands.is_empty() {
-                return Err(CompileError::EmptyPedalBands);
-            }
-            if bands.len() > MAX_PEDAL_BANDS {
-                return Err(CompileError::TooManyPedalBands {
-                    max: MAX_PEDAL_BANDS,
-                    got: bands.len(),
-                });
-            }
-            for b in bands {
-                validate_finite("pedal_to_numpad", "band.min", b.min)?;
-                validate_finite("pedal_to_numpad", "band.max", b.max)?;
-                validate_output_target(
-                    "pedal_to_numpad",
-                    b.out,
-                    EV_KEY,
-                    "button/key (EV_KEY)",
-                    vdevs,
-                )?;
-            }
-            let is_timer = matches!(mode, BandMode::Pulse { .. });
-            Ok((
-                Translator::PedalToNumpad(PedalToNumpad::new(bands, *invert, *hysteresis, *mode)),
-                is_timer,
                 false,
             ))
         }

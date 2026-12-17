@@ -37,7 +37,6 @@ Verified with `tests/hot_path_zero_alloc.rs` (**0 heap allocations** across 8,00
 | Hot-Path Operation | Mean Latency | Throughput |
 | :--- | ---: | ---: |
 | `handle_event/btn_to_btn` | ~11.9 ns | ~84M events/sec |
-| `handle_event/pedal_to_numpad` (5-band + hysteresis) | ~21.2 ns | ~47M events/sec |
 | `handle_event/axis_linear` (deadzone + scale) | ~32.4 ns | ~31M events/sec |
 | `handle_event/axis_cubic_curve` | ~37.2 ns | ~27M events/sec |
 | `handle_event/layer_sniper_lut` (shift layer + LUT) | ~42.1 ns | ~24M events/sec |

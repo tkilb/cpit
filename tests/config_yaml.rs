@@ -45,15 +45,9 @@ virtual_devices:
 devices:
   g920: { grab: true, ff_target: false }
 maps:
-  - name: Throttle Bands
+  - name: Throttle Axis
     from: g920.gas
-    to:
-      pedal_to_numpad:
-        hysteresis: 0.02
-        mode: hold
-        bands:
-          - { min: 0.0, max: 0.5, out: key:KEY_KP0 }
-          - { min: 0.5, max: 1.0, out: key:KEY_KP9 }
+    to: { axis_to_axis: { out: joy_axis:ABS_THROTTLE, deadzone: 0.02 } }
 
   - name: Brake Dual Threshold
     from: g920.brake

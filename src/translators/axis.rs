@@ -1,14 +1,11 @@
-//! Axis and pedal translators: `axis_to_axis`, `axis_to_btn`, `axis_to_rel`,
-//! `pedal_to_btn`, `pedal_to_numpad`.
+//! Axis and pedal translators: `axis_to_axis`, `axis_to_btn`, `axis_to_signal`,
+//! `axis_to_rel`, `pedal_to_btn`.
 
 use crate::translators::curve::{apply_deadzone, scale_axis, CompiledCurve};
 use crate::types::{
     OutBuf, OutputTarget, StateEvent, StateObserver, TimestampNs, DEFAULT_AXIS_MAX,
     DEFAULT_AXIS_MIN,
 };
-
-/// Maximum number of discrete throttle bands in `PedalToNumpad`.
-pub const MAX_PEDAL_BANDS: usize = 16;
 
 /// Maps a normalized bipolar axis (`[-1.0, 1.0]`) to a virtual absolute axis (`EV_ABS`)
 /// with inversion, inner/outer deadzones, response curve, and sensitivity.
@@ -354,141 +351,6 @@ impl PedalToBtn {
         if self.active {
             self.active = false;
             out.push(self.out.event(0));
-        }
-    }
-}
-
-/// A single range band `[min, max]` in `PedalToNumpad`.
-#[derive(Copy, Clone, Debug, PartialEq)]
-pub struct PedalBand {
-    pub min: f32,
-    pub max: f32,
-    pub out: OutputTarget,
-}
-
-/// Output behavior when entering a new band in `PedalToNumpad`.
-#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
-pub enum BandMode {
-    /// Hold the active band's key while the pedal remains in that band.
-    #[default]
-    Hold,
-    /// Pulse the newly entered band's key for `duration_ns`.
-    Pulse { duration_ns: u64 },
-}
-
-/// Maps a unipolar pedal (`[0.0, 1.0]`) across up to 16 configurable throttle bands
-/// (e.g., discrete numpad 0–9 throttle control) with optional hysteresis.
-///
-/// The band slice is heap-allocated once at compile time (`Box<[PedalBand]>`) to
-/// keep `enum Translator` compact and L1-cache-friendly on the hot path.
-#[derive(Clone, Debug)]
-pub struct PedalToNumpad {
-    bands: Box<[PedalBand]>,
-    pub invert: bool,
-    pub hysteresis: f32,
-    pub mode: BandMode,
-    active_band: Option<u8>,
-    pulsed_band: Option<u8>,
-    pulse_deadline_ns: Option<TimestampNs>,
-}
-
-impl PedalToNumpad {
-    pub fn new(bands: &[PedalBand], invert: bool, hysteresis: f32, mode: BandMode) -> Self {
-        let count = bands.len().min(MAX_PEDAL_BANDS);
-        Self {
-            bands: bands[..count].to_vec().into_boxed_slice(),
-            invert,
-            hysteresis: hysteresis.max(0.0),
-            mode,
-            active_band: None,
-            pulsed_band: None,
-            pulse_deadline_ns: None,
-        }
-    }
-
-    #[inline]
-    pub fn handle_axis(&mut self, norm: f32, now_ns: TimestampNs, out: &mut OutBuf) {
-        let pedal = bipolar_to_pedal(norm, self.invert);
-
-        // Hysteresis check: stay in current band if still within expanded bounds.
-        if let Some(cur) = self.active_band {
-            let b = self.bands[cur as usize];
-            if pedal >= (b.min - self.hysteresis) && pedal <= (b.max + self.hysteresis) {
-                return;
-            }
-        }
-
-        // Find matching band.
-        let mut next_band = None;
-        for (i, b) in self.bands.iter().enumerate() {
-            if pedal >= b.min && pedal <= b.max {
-                next_band = Some(i as u8);
-                break;
-            }
-        }
-
-        if next_band == self.active_band {
-            return;
-        }
-
-        match self.mode {
-            BandMode::Hold => {
-                if let Some(prev) = self.active_band {
-                    out.push(self.bands[prev as usize].out.event(0));
-                }
-                self.active_band = next_band;
-                if let Some(next) = next_band {
-                    out.push(self.bands[next as usize].out.event(1));
-                }
-            }
-            BandMode::Pulse { duration_ns } => {
-                // Release any still-active pulse from a prior band before pulsing the new one.
-                if let Some(prev_pulsed) = self.pulsed_band.take() {
-                    out.push(self.bands[prev_pulsed as usize].out.event(0));
-                    self.pulse_deadline_ns = None;
-                }
-                self.active_band = next_band;
-                if let Some(next) = next_band {
-                    out.push(self.bands[next as usize].out.event(1));
-                    self.pulsed_band = Some(next);
-                    self.pulse_deadline_ns = Some(now_ns.saturating_add(duration_ns));
-                }
-            }
-        }
-    }
-
-    #[inline]
-    pub fn on_tick(&mut self, now_ns: TimestampNs, out: &mut OutBuf) {
-        if let Some(deadline) = self.pulse_deadline_ns {
-            if now_ns >= deadline {
-                if let Some(band) = self.pulsed_band.take() {
-                    out.push(self.bands[band as usize].out.event(0));
-                }
-                self.pulse_deadline_ns = None;
-            }
-        }
-    }
-
-    #[inline]
-    pub const fn next_deadline(&self) -> Option<TimestampNs> {
-        self.pulse_deadline_ns
-    }
-
-    #[inline]
-    pub fn reset(&mut self, out: &mut OutBuf) {
-        match self.mode {
-            BandMode::Hold => {
-                if let Some(cur) = self.active_band.take() {
-                    out.push(self.bands[cur as usize].out.event(0));
-                }
-            }
-            BandMode::Pulse { .. } => {
-                if let Some(band) = self.pulsed_band.take() {
-                    out.push(self.bands[band as usize].out.event(0));
-                }
-                self.pulse_deadline_ns = None;
-                self.active_band = None;
-            }
         }
     }
 }

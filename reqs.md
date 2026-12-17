@@ -90,7 +90,7 @@ All axis/pedal/relative translators support `invert = true` overrides:
   - **Exponent / Gamma**: `curve = 2.0` (`1.0` linear, `> 1.0` finer center precision, `< 1.0` faster center response).
   - **Cubic / S-curve**: `cubic = 0.5` (fast `a*x^3 + (1-a)*x` polynomial, zero `powf`).
   - **Custom Piecewise Points**: `points = { {0.0, 0.0}, {0.3, 0.1}, {0.7, 0.5}, {1.0, 1.0} }` (symmetric by default, or full `-1..1` asymmetric), compiled into a fast lookup/interpolation table at load time.
-- **Threshold / Band**: `axis_to_btn` (threshold/direction), `pedal_to_btn`, `pedal_to_numpad` (configurable axis bands).
+- **Threshold**: `axis_to_btn` (threshold/direction), `pedal_to_btn`.
 - **Stateful / Timing**: `toggle` (latching button with optional `name` for v2 telemetry), `pulse` (timed press/release burst driven by `timerfd`), `multi` (one input → multiple outputs).
 - **Group / Modifiers**: `chord` (multi-button combo), `layer` / `shift` (hold modifier to switch active bindings/curves, with optional `name`), `thumbstick` (2-axis radial deadzone + radial curve).
 

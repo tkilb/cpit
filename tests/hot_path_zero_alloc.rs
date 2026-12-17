@@ -57,13 +57,7 @@ maps:
   - { from: stick.BTN_TOP, to: { pulse: { out: key:KEY_R, duration_ms: 25 } } }
   - { from: stick.BTN_PINKIE, to: { shift: sniper } }
   - { from: stick.ABS_X, to: { axis_to_axis: { out: joy_axis:ABS_X, deadzone: 0.05, curve: 2.0 } } }
-  - from: stick.ABS_Z
-    to:
-      pedal_to_numpad:
-        mode: hold
-        bands:
-          - { min: 0.0, max: 0.5, out: key:KEY_KP0 }
-          - { min: 0.5, max: 1.0, out: key:KEY_KP9 }
+  - { from: stick.ABS_Z, to: { pedal_to_btn: { threshold: 0.5, out: key:KEY_KP9 } } }
   - x: stick.ABS_RX
     y: stick.ABS_RY
     to:

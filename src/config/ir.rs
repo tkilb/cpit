@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::translators::axis::{BandMode, PedalBand, ThresholdDirection};
+use crate::translators::axis::ThresholdDirection;
 use crate::translators::curve::CurveSpec;
 use crate::types::{OutputTarget, VirtualDevicesConfig};
 
@@ -133,12 +133,6 @@ pub enum TranslatorSpec {
         out: OutputTarget,
         threshold: f32,
         invert: bool,
-    },
-    PedalToNumpad {
-        bands: Vec<PedalBand>,
-        invert: bool,
-        hysteresis: f32,
-        mode: BandMode,
     },
     Toggle {
         out: OutputTarget,

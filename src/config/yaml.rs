@@ -18,7 +18,7 @@ use crate::event_codes::{
     parse_key_name, parse_rel_name, parse_vgamepad_abs_name, parse_vjoy_abs_name, EV_ABS, EV_KEY,
     EV_REL,
 };
-use crate::translators::axis::{BandMode, PedalBand, ThresholdDirection};
+use crate::translators::axis::ThresholdDirection;
 use crate::translators::curve::CurveSpec;
 use crate::types::{
     OutputTarget, VirtualDeviceKind, VirtualDevicesConfig, DEFAULT_AXIS_MAX, DEFAULT_AXIS_MIN,
@@ -196,14 +196,6 @@ struct RawCurveFields {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawPedalBand {
-    min: f32,
-    max: f32,
-    out: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct RawBtnToAxis {
     out: String,
     pressed: Option<i32>,
@@ -264,17 +256,6 @@ struct RawPedalToBtn {
     threshold: f32,
     #[serde(default)]
     invert: bool,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawPedalToNumpad {
-    bands: Vec<RawPedalBand>,
-    #[serde(default)]
-    invert: bool,
-    hysteresis: Option<f32>,
-    mode: Option<String>,
-    pulse_ms: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -340,7 +321,6 @@ enum RawTranslator {
     AxisToSignal(RawAxisToBtn),
     AxisToRel(RawAxisToRel),
     PedalToBtn(RawPedalToBtn),
-    PedalToNumpad(RawPedalToNumpad),
     Toggle(RawToggle),
     Pulse(RawPulse),
     Multi(MultiTargets),
@@ -955,40 +935,6 @@ fn parse_translator(
                     out,
                     threshold: r.threshold,
                     invert: r.invert,
-                },
-                false,
-            ))
-        }
-        RawTranslator::PedalToNumpad(r) => {
-            let mut bands = Vec::with_capacity(r.bands.len());
-            for b in r.bands {
-                let out = parse_target_str(ctx, &b.out)?;
-                bands.push(PedalBand {
-                    min: b.min,
-                    max: b.max,
-                    out,
-                });
-            }
-            let mode = match r.mode.as_deref() {
-                None | Some("hold") => BandMode::Hold,
-                Some("pulse") => BandMode::Pulse {
-                    duration_ns: r
-                        .pulse_ms
-                        .unwrap_or(DEFAULT_PULSE_MS)
-                        .saturating_mul(NS_PER_MS),
-                },
-                Some(other) => {
-                    return Err(ConfigError::Validation(format!(
-                        "{ctx}: mode must be 'hold' or 'pulse', got '{other}'"
-                    )));
-                }
-            };
-            Ok((
-                TranslatorSpec::PedalToNumpad {
-                    bands,
-                    invert: r.invert,
-                    hysteresis: r.hysteresis.unwrap_or(0.0),
-                    mode,
                 },
                 false,
             ))

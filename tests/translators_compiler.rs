@@ -7,10 +7,7 @@ use cpit::config::ir::{
     TranslatorSpec,
 };
 use cpit::event_codes::*;
-use cpit::translators::axis::{
-    AxisToAxis, AxisToBtn, AxisToRel, BandMode, PedalBand, PedalToBtn, PedalToNumpad,
-    ThresholdDirection,
-};
+use cpit::translators::axis::{AxisToAxis, AxisToBtn, AxisToRel, PedalToBtn, ThresholdDirection};
 use cpit::translators::button::{BtnToAxis, BtnToBtn, BtnToRel};
 use cpit::translators::curve::{apply_deadzone, CompiledCurve, CurveError, CurveSpec};
 use cpit::translators::group::{Chord, CombinedAxis, Thumbstick};
@@ -292,7 +289,7 @@ fn axis_to_rel_emits_on_deflection_and_ticks() {
 }
 
 #[test]
-fn pedal_to_btn_and_pedal_to_numpad_hold_and_pulse() {
+fn pedal_to_btn_threshold_and_reset() {
     let mut pb = PedalToBtn::new(key_target(KEY_SPACE), 0.5, false);
     let mut out = OutBuf::new();
     // norm = -1.0 -> pedal 0.0; norm = 0.0 -> pedal 0.5 (threshold reached!)
@@ -303,64 +300,6 @@ fn pedal_to_btn_and_pedal_to_numpad_hold_and_pulse() {
     out.clear();
     pb.reset(&mut out);
     assert_eq!(out.as_slice(), &[key_target(KEY_SPACE).event(0)]);
-
-    // PedalToNumpad in Hold mode with hysteresis.
-    let bands = [
-        PedalBand {
-            min: 0.0,
-            max: 0.33,
-            out: key_target(KEY_KP0),
-        },
-        PedalBand {
-            min: 0.33,
-            max: 0.66,
-            out: key_target(KEY_KP5),
-        },
-        PedalBand {
-            min: 0.66,
-            max: 1.0,
-            out: key_target(KEY_KP9),
-        },
-    ];
-    let mut pn = PedalToNumpad::new(&bands, false, 0.02, BandMode::Hold);
-    out.clear();
-    pn.handle_axis(-1.0, 0, &mut out); // pedal 0.0 -> KP0
-    assert_eq!(out.as_slice(), &[key_target(KEY_KP0).event(1)]);
-
-    // Small wobble to 0.34 is within 0.02 hysteresis of band 0 -> no chatter.
-    out.clear();
-    pn.handle_axis(-0.32, 10, &mut out); // (-0.32 + 1) / 2 = 0.34
-    assert!(out.is_empty());
-
-    // Push clearly into band 1 (pedal 0.5 -> norm 0.0) -> releases KP0, presses KP5.
-    pn.handle_axis(0.0, 20, &mut out);
-    assert_eq!(
-        out.as_slice(),
-        &[key_target(KEY_KP0).event(0), key_target(KEY_KP5).event(1)]
-    );
-
-    out.clear();
-    pn.reset(&mut out);
-    assert_eq!(out.as_slice(), &[key_target(KEY_KP5).event(0)]);
-
-    // PedalToNumpad in Pulse mode.
-    let mut pn_pulse = PedalToNumpad::new(
-        &bands,
-        false,
-        0.0,
-        BandMode::Pulse {
-            duration_ns: 50_000_000,
-        },
-    );
-    out.clear();
-    pn_pulse.handle_axis(1.0, 1_000, &mut out); // pedal 1.0 -> pulse KP9
-    assert_eq!(out.as_slice(), &[key_target(KEY_KP9).event(1)]);
-    assert_eq!(pn_pulse.next_deadline(), Some(50_001_000));
-
-    out.clear();
-    pn_pulse.on_tick(50_001_000, &mut out);
-    assert_eq!(out.as_slice(), &[key_target(KEY_KP9).event(0)]);
-    assert_eq!(pn_pulse.next_deadline(), None);
 }
 
 // ---------------------------------------------------------------------------

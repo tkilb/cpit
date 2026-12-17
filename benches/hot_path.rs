@@ -23,17 +23,7 @@ maps:
   - { from: stick.ABS_X, to: { axis_to_axis: { out: joy_axis:ABS_X, deadzone: 0.05, outer_deadzone: 0.95 } } }
   - { from: stick.ABS_Y, to: { axis_to_axis: { out: joy_axis:ABS_Y, deadzone: 0.05, outer_deadzone: 0.95, curve: 2.0 } } }
   - { from: stick.ABS_RX, to: { axis_to_axis: { out: joy_axis:ABS_RX, deadzone: 0.05, outer_deadzone: 0.95, cubic: 0.5 } } }
-  - from: stick.ABS_Z
-    to:
-      pedal_to_numpad:
-        hysteresis: 0.01
-        mode: hold
-        bands:
-          - { min: 0.0, max: 0.2, out: key:KEY_KP0 }
-          - { min: 0.2, max: 0.4, out: key:KEY_KP2 }
-          - { min: 0.4, max: 0.6, out: key:KEY_KP5 }
-          - { min: 0.6, max: 0.8, out: key:KEY_KP7 }
-          - { min: 0.8, max: 1.0, out: key:KEY_KP9 }
+  - { from: stick.ABS_Z, to: { pedal_to_btn: { threshold: 0.5, out: key:KEY_SPACE } } }
   - { from: stick.BTN_PINKIE, to: { shift: sniper } }
   - x: stick.ABS_THROTTLE
     y: stick.ABS_RUDDER
@@ -139,7 +129,7 @@ fn bench_hot_path(c: &mut Criterion) {
         });
     });
 
-    c.bench_function("handle_event/pedal_to_numpad", |b| {
+    c.bench_function("handle_event/pedal_to_btn", |b| {
         let mut val = 0i32;
         b.iter(|| {
             val = (val + 17) & 255;

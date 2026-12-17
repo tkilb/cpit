@@ -9,25 +9,11 @@ virtual_devices:
   mouse: false
 
 maps:
-  # 10-band throttle via numpad 0..9 pulse on band transitions
-  - name: Throttle Bands
+  # Combined throttle/reverse or single-pedal throttle mapped to virtual joystick throttle
+  - name: Throttle Axis
     from: g920.gas
     to:
-      pedal_to_numpad:
-        hysteresis: 0.02
-        mode: pulse
-        pulse_ms: 40
-        bands:
-          - { min: 0.0, max: 0.1, out: key:KEY_KP0 }
-          - { min: 0.1, max: 0.2, out: key:KEY_KP1 }
-          - { min: 0.2, max: 0.3, out: key:KEY_KP2 }
-          - { min: 0.3, max: 0.4, out: key:KEY_KP3 }
-          - { min: 0.4, max: 0.5, out: key:KEY_KP4 }
-          - { min: 0.5, max: 0.6, out: key:KEY_KP5 }
-          - { min: 0.6, max: 0.7, out: key:KEY_KP6 }
-          - { min: 0.7, max: 0.8, out: key:KEY_KP7 }
-          - { min: 0.8, max: 0.9, out: key:KEY_KP8 }
-          - { min: 0.9, max: 1.0, out: key:KEY_KP9 }
+      axis_to_axis: { out: joy_axis:ABS_THROTTLE, deadzone: 0.02 }
 
   - name: Jump Jets / Brake
     from: g920.brake

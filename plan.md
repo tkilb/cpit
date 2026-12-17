@@ -30,7 +30,7 @@ cpit/
 │   │   └── mod.rs                # IR -> flat, zero-alloc CompiledProfile dispatch tables
 │   ├── translators/
 │   │   ├── mod.rs                # Translator enum (static dispatch, no Box<dyn> on hot path)
-│   │   ├── axis.rs               # axis_to_axis, axis_to_btn, axis_to_rel, pedal_to_btn, pedal_to_numpad
+│   │   ├── axis.rs               # axis_to_axis, axis_to_btn, axis_to_signal, axis_to_rel, pedal_to_btn
 │   │   ├── button.rs             # btn_to_btn, btn_to_axis, btn_to_rel
 │   │   ├── stateful.rs           # toggle, pulse, multi
 │   │   └── group.rs              # chord, layer/shift, thumbstick
@@ -68,7 +68,7 @@ cpit/
 - Define canonical event types, `VirtualDeviceKind` (`VKeyboard`, `VMouse`, `VJoystick`, `VGamepad`), output event buffer (`ArrayVec` / fixed stack buffer), and `StateObserver` no-op trait (v2 telemetry hook).
 - Implement all v1 translators as pure state machines with explicit `reset(&mut self, out: &mut OutBuf)` methods:
   - `btn_to_btn`, `axis_to_axis` (invert, inner/outer deadzone, sensitivity, response curves: exponent/gamma, cubic, and custom piecewise control points via precompiled LUT/interpolation), `btn_to_axis`, `btn_to_rel`, `axis_to_rel` (with curves)
-  - `axis_to_btn`, `pedal_to_btn`, `pedal_to_numpad`
+  - `axis_to_btn`, `pedal_to_btn`
   - `toggle`, `pulse` (clock/deadline-driven), `multi`
   - `chord`, `layer`/`shift` (including on-the-fly curve switching), `thumbstick` (radial deadzone + radial curve)
 - Implement `compiler::compile()` turning typed IR into flat, O(1)-indexed `CompiledProfile`.

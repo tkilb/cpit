@@ -9,9 +9,7 @@ pub mod curve;
 pub mod group;
 pub mod stateful;
 
-use crate::translators::axis::{
-    AxisToAxis, AxisToBtn, AxisToRel, AxisToSignal, PedalToBtn, PedalToNumpad,
-};
+use crate::translators::axis::{AxisToAxis, AxisToBtn, AxisToRel, AxisToSignal, PedalToBtn};
 use crate::translators::button::{BtnToAxis, BtnToBtn, BtnToRel};
 use crate::translators::group::{Chord, CombinedAxis, LayerSwitch, Thumbstick};
 use crate::translators::stateful::{Multi, Pulse, Signal, Toggle};
@@ -28,7 +26,6 @@ pub enum Translator {
     AxisToSignal(AxisToSignal),
     AxisToRel(AxisToRel),
     PedalToBtn(PedalToBtn),
-    PedalToNumpad(PedalToNumpad),
     Toggle(Toggle),
     Pulse(Pulse),
     Multi(Multi),
@@ -68,7 +65,6 @@ impl Translator {
             | Self::AxisToSignal(_)
             | Self::AxisToRel(_)
             | Self::PedalToBtn(_)
-            | Self::PedalToNumpad(_)
             | Self::CombinedAxis(_)
             | Self::Thumbstick(_) => {}
         }
@@ -91,7 +87,6 @@ impl Translator {
             Self::AxisToSignal(t) => t.handle_axis(norm, observer),
             Self::AxisToRel(t) => t.handle_axis(norm, now_ns, out),
             Self::PedalToBtn(t) => t.handle_axis(norm, out),
-            Self::PedalToNumpad(t) => t.handle_axis(norm, now_ns, out),
             Self::CombinedAxis(t) => t.handle_axis(slot, norm, out),
             Self::Thumbstick(t) => t.handle_axis(slot, norm, out),
             // Button-only translators ignore axis inputs.
@@ -107,13 +102,12 @@ impl Translator {
         }
     }
 
-    /// Advances time-driven translators (`Pulse`, `AxisToRel`, `BtnToRel`, `PedalToNumpad` in Pulse mode).
+    /// Advances time-driven translators (`Pulse`, `AxisToRel`, `BtnToRel`).
     #[inline]
     pub fn on_tick(&mut self, now_ns: TimestampNs, out: &mut OutBuf) {
         match self {
             Self::BtnToRel(t) => t.on_tick(now_ns, out),
             Self::AxisToRel(t) => t.on_tick(now_ns, out),
-            Self::PedalToNumpad(t) => t.on_tick(now_ns, out),
             Self::Pulse(t) => t.on_tick(now_ns, out),
             _ => {}
         }
@@ -125,7 +119,6 @@ impl Translator {
         match self {
             Self::BtnToRel(t) => t.next_deadline(),
             Self::AxisToRel(t) => t.next_deadline(),
-            Self::PedalToNumpad(t) => t.next_deadline(),
             Self::Pulse(t) => t.next_deadline(),
             _ => None,
         }
@@ -149,7 +142,6 @@ impl Translator {
             Self::AxisToSignal(t) => t.reset(observer),
             Self::AxisToRel(t) => t.reset(out),
             Self::PedalToBtn(t) => t.reset(out),
-            Self::PedalToNumpad(t) => t.reset(out),
             Self::Toggle(t) => t.reset(out, observer),
             Self::Pulse(t) => t.reset(out),
             Self::Multi(t) => t.reset(out),
