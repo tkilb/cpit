@@ -1,136 +1,293 @@
 # CPit User Guide
 
-> Looking for the project overview, guiding principles, and the MoltenGamepad-to-CPit story? See the top-level [README.md](../../README.md).
+> Looking for the project overview, guiding principles, Statement of AI Use, and the MoltenGamepad-to-CPit story? See the top-level [README.md](../../README.md).
 >
-> **Sample Configs**: Ready-to-copy templates live in `examples/config/` (`devices/g920.yaml`, `devices/vkb_gladiator.yaml`, `profiles/mw5.yaml`, `profiles/gamepad_template.yaml`).
+> **Real-World Configs**: Ready-to-copy templates live in [examples/config/](../../examples/config/), and a full library of real daily-driver device maps (Azeron Cyborg, VKB Gladiator, WinWing Orion 2, Thrustmaster T-LCM, Logitech G920, Glove80) and 25+ game profiles is available in [tkilb/gamefiles](https://github.com/tkilb/gamefiles) (under `cpit/`).
 
-## Installation
+---
 
-Build the release binary into `~/bin/cpit` and seed `~/.config/cpit/` with sample templates (preserving any existing configs):
+## 1. Prerequisites & Linux Permissions (One-Time Setup)
+
+CPit reads physical `/dev/input/event*` devices (using `EVIOCGRAB`, never `chmod`) and creates virtual devices through `/dev/uinput`. On most Linux distributions, your user needs permission to access both:
+
+1. **Add your user to the `input` group**:
+   ```bash
+   sudo usermod -aG input "$USER"
+   ```
+2. **Allow the `input` group to access `/dev/uinput`** (create `/etc/udev/rules.d/99-cpit-uinput.rules`):
+   ```text
+   KERNEL=="uinput", MODE="0660", GROUP="input", OPTIONS+="static_node=uinput"
+   ```
+   Then reload `udev` rules and log out/back in so your group membership takes effect:
+   ```bash
+   sudo udevadm control --reload-rules && sudo udevadm trigger
+   ```
+
+> **Tip**: If you plan to use Force Feedback (`ff_target: true`), `udev` must grant read-write (`0660`) access on the physical wheel/gamepad node to your user/group (most gaming distros and `steam-devices` rules already do this via `TAG+="uaccess"`).
+
+---
+
+## 2. Installation
+
+Build the optimized release binary into `~/bin/cpit` and seed `~/.config/cpit/` with sample templates (preserving any existing configs):
 
 ```bash
 make install
 ```
 
-Optionally install the `systemd --user` unit:
+Make sure `~/bin` is in your `$PATH` (and in Steam's environment—on most desktop sessions `~/.profile` or `~/.bash_profile` handles this).
+
+Optionally install the `systemd --user` service if you prefer the daemon running at login (otherwise `cpit launch` auto-starts it on demand):
 
 ```bash
 make install-service
+systemctl --user enable --now cpit.service
 ```
 
-## Configuration Layout (`~/.config/cpit/`)
+---
 
-CPit uses declarative YAML (`.yaml` or `.yml`) for device and profile configuration:
+## 3. "Hello World" in 5 Minutes: Alien Swarm + Azeron Cyborg
+
+If this is your first time using CPit, **Alien Swarm** (100% free on Steam, App ID `630`—or **Alien Swarm: Reactive Drop**, also free, App ID `563560`) is a great zero-risk "Hello World" to verify your pipeline end-to-end.
+
+Below is a real-world walkthrough using an **Azeron Cyborg Keypad**, which also demonstrates how CPit handles devices with non-standard button codes via `KEY(###)` and human-readable `aliases:`.
+
+### Step 1: Discover Your Device Name & Event Codes
+
+Install `evtest` (e.g. `sudo pacman -S evtest` or `sudo apt install evtest`) and run it:
+
+```bash
+evtest
+```
+
+Select your device from the list. Note two things from the header:
+- The **Device name** (e.g., `Azeron LTD Azeron Keypad`) and/or **Vendor / Product** hex IDs (e.g., `0x046d` / `0xc262`).
+- As you press buttons or move axes, `evtest` prints lines like `type 1 (EV_KEY), code 713 (?), value 1` or `type 3 (EV_ABS), code 0 (ABS_X)`. Unnamed high-numbered buttons work directly in CPit as `KEY(713)`!
+
+### Step 2: Create a Device Config (`~/.config/cpit/devices/cyborg.yaml`)
+
+Device configs live in `~/.config/cpit/devices/`. The device `id` defaults to the filename stem (`cyborg`), and `aliases:` lets you give ergonomic names to raw codes so your game profiles stay readable:
+
+```yaml
+# ~/.config/cpit/devices/cyborg.yaml
+id: cyborg
+match:
+  name: "Azeron LTD Azeron Keypad"
+grab: true # exclusively grab while a profile is active; released automatically on idle/exit
+aliases:
+  # Thumbstick axes
+  abs_x: ABS_X
+  abs_y: ABS_Y
+
+  # Thumb cluster (raw numeric codes from evtest)
+  t1: KEY(713)
+  t2: KEY(709)
+  t3: KEY(708)
+  t4: KEY(707)
+
+  # Index / Middle / Ring / Pinkie examples
+  i2: KEY(291)
+  i3: KEY(296)
+  ie: KEY(292)
+  m2: KEY(290)
+  m3: KEY(295)
+  r2: KEY(289)
+  pe: KEY(710)
+```
+
+> **Using a standard gamepad or joystick instead?** Swap `match:` for your device's `vendor:` and `product:` (see [examples/config/devices/](../../examples/config/devices/)) and use standard names like `BTN_SOUTH`, `BTN_TRIGGER`, `ABS_X`, `ABS_Y`.
+
+### Step 3: Create a Profile (`~/.config/cpit/profiles/alien-swarm.yaml`)
+
+```yaml
+# ~/.config/cpit/profiles/alien-swarm.yaml
+steam_app_id: [630, 563560] # Alien Swarm (630) & Alien Swarm: Reactive Drop (563560)
+
+virtual_devices:
+  keyboard: true
+  mouse: false
+  joystick: false
+  gamepad: false
+
+maps:
+  # Thumbstick -> WASD movement via axis_to_btn
+  - name: Move Left
+    from: cyborg.abs_x
+    to: { axis_to_btn: { threshold: 0.35, direction: negative, out: key:KEY_A } }
+  - name: Move Right
+    from: cyborg.abs_x
+    to: { axis_to_btn: { threshold: 0.35, direction: positive, out: key:KEY_D } }
+  - name: Move Up
+    from: cyborg.abs_y
+    to: { axis_to_btn: { threshold: 0.35, direction: negative, out: key:KEY_W } }
+  - name: Move Down
+    from: cyborg.abs_y
+    to: { axis_to_btn: { threshold: 0.35, direction: positive, out: key:KEY_S } }
+
+  # Direct button -> key bindings
+  - { from: cyborg.pe, to: key:KEY_F, name: Secondary Fire }
+  - { from: cyborg.ie, to: key:KEY_R, name: Reload }
+  - { from: cyborg.m2, to: key:KEY_SPACE, name: Combat Roll }
+  - { from: cyborg.r2, to: key:KEY_LEFTSHIFT, name: Walk }
+  - { from: cyborg.i2, to: key:KEY_E, name: Use / Interact }
+  - { from: cyborg.i3, to: key:KEY_Q, name: Swap Weapon }
+  - { from: cyborg.t2, to: key:KEY_TAB, name: Mission Briefing }
+  - { from: cyborg.t1, to: key:KEY_ESC, name: Menu / Cancel }
+```
+
+### Step 4: Validate, Launch & Test Live Hot-Reload
+
+1. **Validate your YAML before launching**:
+   ```bash
+   cpit check
+   ```
+   If you mistyped a key name, alias, or forgot to enable `virtual_devices.keyboard`, `cpit check` tells you immediately.
+2. **Set Steam Launch Options** (Steam → Alien Swarm → Properties → General → Launch Options):
+   ```text
+   cpit launch -- %command%
+   ```
+3. **Launch the game**: CPit auto-starts the daemon, activates `alien-swarm`, grabs your Cyborg, and projects `CPit V-Keyboard`.
+4. **Try live hot-reload**: While the game is open, edit a key in `alien-swarm.yaml` and save. CPit reloads cleanly within ~100 ms without disconnecting the virtual keyboard. If you introduce a syntax error, CPit logs it and keeps your last working profile active.
+5. **Exit the game**: CPit automatically switches back to `idle`, destroys the virtual keyboard, and releases `EVIOCGRAB` on your Cyborg.
+
+---
+
+## 4. Free Flight Sim Use Case (HOTAS + Pedals + Curves)
+
+If you want to test multi-device merging, DirectInput virtual joystick projection, response curves, and shift layers without buying a sim first, three great free options work well on Linux:
+
+- **FlightGear** — 100% free, open-source, Linux-native flight simulator (available via your distro package manager or Flatpak; no account required).
+- **DCS World Steam Edition** — Free-to-play on Steam (`steam_app_id: 223750`), includes the TF-51D Mustang and Su-25T Frogfoot for free.
+- **War Thunder** — Free-to-play on Steam (`steam_app_id: 236390`), Linux-native with full Simulator Battles HOTAS/rudder support.
+
+Here is a complete multi-device pattern merging a joystick (`vkb_gladiator`) and dual racing/rudder pedals (`g920`) into a single `CPit V-Joystick`:
+
+```yaml
+# ~/.config/cpit/profiles/flight-sim.yaml
+steam_app_id: [223750, 236390] # DCS World / War Thunder (or launch manually with `cpit profile flight-sim`)
+
+virtual_devices:
+  joystick: true  # 8 DirectInput axes, 2 hats, 56 buttons
+  keyboard: true
+  gamepad: false  # hidden to prevent XInput conflicts
+  mouse: false
+
+maps:
+  # Pitch & Roll with exponent response curves (soft center for formation/refueling)
+  - name: Roll
+    from: vkb_gladiator.ABS_X
+    to:
+      axis_to_axis: { out: joy_axis:ABS_X, deadzone: 0.04, outer_deadzone: 0.98, curve: 1.8 }
+
+  - name: Pitch
+    from: vkb_gladiator.ABS_Y
+    to:
+      axis_to_axis: { out: joy_axis:ABS_Y, deadzone: 0.04, outer_deadzone: 0.98, curve: 1.8 }
+
+  # Axis Merging: combine left (clutch) + right (gas) pedals into a single centered rudder axis
+  - name: Rudder (Combined Pedals)
+    neg: g920.clutch
+    pos: g920.gas
+    to:
+      combined_axis: { out: joy_axis:ABS_RZ, deadzone: 0.03, curve: 1.5 }
+
+  # On-the-fly precision curve layer while holding pinkie trigger
+  - name: Precision Shift
+    from: vkb_gladiator.BTN_PINKIE
+    to: { shift: precision }
+
+  - name: Precision Roll
+    layer: precision
+    from: vkb_gladiator.ABS_X
+    to:
+      axis_to_axis: { out: joy_axis:ABS_X, deadzone: 0.04, curve: 3.0, sensitivity: 0.65 }
+
+  - name: Precision Pitch
+    layer: precision
+    from: vkb_gladiator.ABS_Y
+    to:
+      axis_to_axis: { out: joy_axis:ABS_Y, deadzone: 0.04, curve: 3.0, sensitivity: 0.65 }
+
+  # Unmapped action inventory (zero runtime cost; surfaced in `cpit status` & `cpit todo`)
+  - name: Flaps Toggle
+    note: bind on throttle base later
+    to: key:KEY_F
+```
+
+For non-Steam sims like FlightGear, run:
+
+```bash
+cpit launch --profile flight-sim -- fgfs
+```
+
+---
+
+## 5. Configuration Layout & YAML Reference
 
 ```text
 ~/.config/cpit/
 ├── devices/
-│   ├── g920.yaml          # Device id defaults to "g920"
-│   └── vkb_stick.yaml     # Device id defaults to "vkb_stick"
+│   ├── cyborg.yaml        # Device id defaults to filename stem ("cyborg")
+│   ├── g920.yaml
+│   └── vkb_gladiator.yaml
 └── profiles/
-    └── mw5.yaml           # Profile matched by name or steam_app_id
+    ├── alien-swarm.yaml   # Matched by name or steam_app_id
+    └── flight-sim.yaml
 ```
 
-### Example Device Config (`devices/g920.yaml`)
-```yaml
-# Optional: id: g920 (defaults to filename stem)
-match:
-  vendor: 0x046d
-  product: 0xc262
-grab: true # default true; set false to listen passively without blocking desktop input
-axes:
-  ABS_Y:  { invert: true } # e.g. hardware-inverted pedal
-  ABS_Z:  { invert: true }
-  ABS_RZ: { invert: true }
-aliases:
-  gas: ABS_Y
-  brake: ABS_Z
-  clutch: ABS_RZ
-```
+### Device Config Fields
+- `id`: Optional override (defaults to filename stem).
+- `match`: One or more of `vendor` (hex/int), `product` (hex/int), `name` (exact string), `phys` (exact string).
+- `grab`: Default `true`. Set `false` to listen passively without blocking desktop input.
+- `ff_target`: Default `false`. Set `true` on a Force Feedback wheel/gamepad (at most one per profile).
+- `axes`: Per-axis `{ min, max, invert }` overrides (kernel `EVIOCGABS` bounds are queried automatically when `min`/`max` are omitted).
+- `aliases`: Friendly names mapping to `KEY_*`, `BTN_*`, `ABS_*`, or raw numeric `KEY(###)` / `ABS(###)`.
 
-### Example Profile Config (`profiles/mw5.yaml`)
-Profiles use a unified `maps:` list. Each entry can be written in block or inline flow style, in any key order. `name` is always optional; omitting `from` (or omitting `to`) registers the entry as a zero-cost `todo` placeholder surfaced in `cpit status` and `cpit todo`:
+### Profile Config Fields
+- `steam_app_id`: Single integer or list of integers (must be unique across profiles).
+- `virtual_devices`: `{ keyboard, mouse, joystick, gamepad }` booleans.
+- `devices`: Per-profile `{ grab, ff_target }` overrides keyed by device ID.
+- `companions`: Optional list of command arrays (e.g. `[["cpit-hud", "run", "--config", "~/.config/cpit-hud/sim.yaml"]]`) automatically spawned with `CPIT_SOCKET` by `cpit launch` and stopped cleanly (`SIGTERM`) on game exit.
+- `maps`: Unified list of mapping entries (block or inline flow style).
 
-```yaml
-steam_app_id: 784080 # or a list: [784080, 123456]
-virtual_devices:
-  joystick: true
-  gamepad: false # hidden from the game to avoid XInput conflicts
-  keyboard: true
-  mouse: false
-
-maps:
-  # Direct button -> target shorthand (implicit btn_to_btn)
-  - { from: vkb_stick.BTN_TRIGGER, to: joy_btn:1 }
-
-  # Multi-source binding (either input triggers KEY_ENTER)
-  - name: Target Select
-    from: [orion2.r, vkb_stick.t2a]
-    to: key:KEY_ENTER
-
-  # Axis with response curve
-  - name: Torso X
-    from: vkb_stick.ABS_X
-    to:
-      axis_to_axis: { out: joy_axis:ABS_X, deadzone: 0.05, outer_deadzone: 0.95, curve: 2.0 }
-
-  # Combined axis (neg + pos pedals -> single centered axis)
-  - name: Yaw Rudder
-    neg: tlcm.left
-    pos: tlcm.right
-    to:
-      combined_axis: { out: joy_axis:ABS_RZ, invert: true, deadzone: 0.02 }
-
-  # Layer shift + layer-scoped override
-  - name: Sniper Shift
-    from: vkb_stick.BTN_PINKIE
-    to: { shift: sniper }
-
-  - name: Sniper Aim X
-    layer: sniper
-    from: vkb_stick.ABS_X
-    to:
-      axis_to_axis: { out: joy_axis:ABS_X, deadzone: 0.05, curve: 3.0 }
-
-  # Multiple translators on one input
-  - name: Slew X
-    from: orion2.i_x
-    to:
-      - axis_to_btn: { threshold: 0.5, direction: negative, out: key:KEY_LEFT }
-      - axis_to_btn: { threshold: 0.5, direction: positive, out: key:KEY_RIGHT }
-
-  # Unbound entry (no `from`) -> automatic TODO placeholder!
-  - name: Coolant Flush
-    note: put on throttle
-    to: key:KEY_C
-```
-
-### YAML Schema Quick Reference
+### Output Targets & Translators
 - **Output Targets**: `key:KEY_*`, `mouse_btn:BTN_*`, `mouse_rel:REL_*`, `joy_btn:1..56` (or `joy_btn:BTN_*`), `joy_axis:<axis>` (`ABS_X/Y/Z/RX/RY/RZ/THROTTLE/RUDDER`, `ABS_HAT0X/Y`, `ABS_HAT1X/Y`), `gamepad_btn:A` (or `gamepad_btn:BTN_*`), `gamepad_axis:<axis>` (`ABS_X/Y/Z/RX/RY/RZ`, `ABS_HAT0X/Y`), `signal:<name>` (zero-alloc telemetry signal).
-- **Translators**: bare target string (shorthand `btn_to_btn` or `signal:<name>`), `btn_to_btn`, `btn_to_axis`, `btn_to_rel`, `axis_to_axis`, `axis_to_btn`, `axis_to_signal`, `axis_to_rel`, `pedal_to_btn`, `toggle`, `pulse`, `multi`, `signal`, `chord`, `combined_axis`, `thumbstick`, `shift` / `layer`.
-- **Placeholders (`todo`)**: Omit `from` (inventory placeholder) or omit `to` (inline input placeholder). Zero runtime cost; highlighted on load and in `cpit status` / `cpit todo`.
-- **Companions (`companions:`)**: Optional list of command arrays (e.g. `[[cpit-hud, run, --config, ~/.config/cpit-hud/nuclear-option.yaml]]`) automatically spawned by `cpit launch` while the profile is active and terminated when the game exits (unless `--no-revert` is passed).
-- **Response Curves** (on `axis_to_axis`, `axis_to_rel`, `combined_axis`, `thumbstick`): `curve: <gamma>` (exponent), `cubic: <0..1>` (S-curve), or `points: [[x, y], ...]` (symmetric or asymmetric piecewise).
+- **Translators**:
+  - Bare target string (shorthand `btn_to_btn` or `signal:<name>`)
+  - Button inputs: `btn_to_btn`, `btn_to_axis`, `btn_to_rel`, `toggle`, `pulse`, `multi`, `signal`, `chord`, `shift` / `layer`
+  - Axis inputs: `axis_to_axis`, `axis_to_btn` (`direction: positive | negative | both`), `axis_to_signal`, `axis_to_rel`, `pedal_to_btn`, `combined_axis` (`neg:` + `pos:`), `thumbstick` (`x:` + `y:`, radial deadzone + radial curve)
+- **Response Curves** (on `axis_to_axis`, `axis_to_rel`, `combined_axis`, `thumbstick`):
+  - `curve: <gamma>` — exponent curve (`> 1.0` softens center, `< 1.0` sharpens center)
+  - `cubic: <0..1>` — smooth S-curve (`a * x^3 + (1 - a) * x`)
+  - `points: [[x, y], ...]` — custom symmetric (`[0, 1]`) or asymmetric (`[-1, 1]`) piecewise control points
+- **Placeholders (`todo`)**: Omit `from` (inventory placeholder) or omit `to` (inline input placeholder). Zero runtime cost; highlighted on profile load and in `cpit status` / `cpit todo`.
 
-## Steam Launch Options
+---
+
+## 6. Steam Launch Options & Wrapper Co-Existence
 
 In Steam → Game Properties → Launch Options:
+
 ```text
 cpit launch -- %command%
 ```
+
 For games with an intermediate launcher that exits before the game itself:
+
 ```text
 cpit launch --no-revert -- %command%
 ```
 
-See [launch-options.md](launch-options.md) for detailed guidance and examples on co-existing with `gamescope`, `mangohud`, `gamemoderun`, `prime-run`, environment variables, `SDL_GAMECONTROLLER_IGNORE_DEVICES`, Lutris, and Heroic.
+See [launch-options.md](launch-options.md) for detailed examples combining CPit with `gamescope`, `mangohud`, `gamemoderun`, `prime-run`, environment variables, `SDL_GAMECONTROLLER_IGNORE_DEVICES`, Lutris, and Heroic.
 
-## CLI Quick Reference
+---
+
+## 7. CLI Quick Reference
 
 | Command | Description |
 | :--- | :--- |
 | `cpit daemon` | Start the single-instance CPit daemon |
-| `cpit launch [--no-revert] -- %command%` | Auto-start daemon if needed, load matching Steam App ID profile, inject `SDL_GAMECONTROLLER_IGNORE_DEVICES` for grabbed devices, run game, revert to `idle` on exit |
+| `cpit launch [--no-revert] [--profile <name>] -- %command%` | Auto-start daemon if needed, load matching Steam App ID (or explicit) profile, inject `SDL_GAMECONTROLLER_IGNORE_DEVICES`, spawn companions, run game, revert to `idle` on exit |
 | `cpit profile <name>` | Switch active profile manually (use `idle` to release everything) |
 | `cpit profiles` | List all profiles configured on the running daemon (marking the active profile) |
 | `cpit reload` | Manually hot-reload the active profile (also triggered automatically on file save) |
@@ -140,21 +297,23 @@ See [launch-options.md](launch-options.md) for detailed guidance and examples on
 | `cpit hold <target> <on\|off>` | Press-hold or release a virtual key/button (auto-cleared on profile switch / `release` / `stop`) |
 | `cpit axis-offset <target> <offset> [--ttl-ms 250]` | Apply a temporary additive offset (`-2.0..=2.0`) to a virtual axis with a deadman TTL (`0` clears immediately) |
 | `cpit status` | Show active profile, virtual devices, physical device grab states, and pending `todo` placeholders |
-| `cpit watch [--json]` | Stream live state transitions (profile, active layers, named toggles, device grab state); `--json` emits one full snapshot + `last_event` JSON object per line (NDJSON) |
+| `cpit watch [--json]` | Stream live state transitions (profile, active layers, named toggles, signals, device grab state); `--json` emits NDJSON |
 | `cpit todo [profile]` | List all unmapped placeholders across one or all profiles |
-| `cpit check [profile]` | Validate YAML syntax, device/alias references, and dry-run compile all (or one) profile |
+| `cpit check [profile]` | Validate YAML syntax, device/alias/event-type references, and dry-run compile all (or one) profile |
 | `cpit stop` | Cleanly shut down the daemon |
 
-## State Telemetry (`state.json` & `cpit watch`)
+---
 
-While `cpit daemon` is running, it atomically updates `$XDG_RUNTIME_DIR/cpit/state.json` (overrideable with `--state-file`) on every discrete state change (profile switch, named `toggle` flip, `layer`/`shift` activation, or device `grab`/`release`) and cleans it up on exit:
+## 8. State Telemetry (`state.json` & `cpit watch`)
+
+While `cpit daemon` is running, it atomically updates `$XDG_RUNTIME_DIR/cpit/state.json` (overrideable with `--state-file`) on every discrete state change (profile switch, named `toggle` flip, `layer`/`shift` activation, `signal` edge, or device `grab`/`release`) and removes it on clean exit:
 
 ```json
 {
-  "profile": "mw5",
-  "layers": ["sniper"],
+  "profile": "flight-sim",
+  "layers": ["precision"],
   "toggles": { "Night Vision": true },
-  "devices": { "vkb_stick": "grabbed" },
+  "devices": { "vkb_gladiator": "grabbed" },
   "virtual_devices": ["CPit V-Joystick", "CPit V-Keyboard"],
   "last_event": { "event": "toggle_changed", "name": "Night Vision", "active": true }
 }
@@ -163,7 +322,9 @@ While `cpit daemon` is running, it atomically updates `$XDG_RUNTIME_DIR/cpit/sta
 - **Named toggles**: If a `toggle` does not specify its own `name`, it automatically inherits the `maps:` entry's `name`.
 - **Waybar / Scripts**: Run `cpit watch --json` for a live NDJSON stream (one compact JSON line per transition, flushed immediately).
 
-## Force Feedback & Haptics
+---
+
+## 9. Force Feedback & Haptics
 
 Set `ff_target: true` on a physical wheel or gamepad in its device config (e.g. `devices/g920.yaml`) or in a profile's `devices:` override block (at most one `ff_target: true` per profile):
 
@@ -172,4 +333,17 @@ devices:
   g920: { ff_target: true }
 ```
 
-When active, `CPit V-Joystick` and `CPit V-Gamepad` advertise full Force Feedback capabilities and forward game rumble/wheel effects (`UI_FF_UPLOAD`, `UI_FF_ERASE`, `EV_FF`, `FF_GAIN`, `FF_AUTOCENTER`) on a dedicated background thread without stalling input latency. Active effects are automatically stopped and erased on profile switch, `cpit release`, disconnect, or daemon exit.
+When active, `CPit V-Joystick` and `CPit V-Gamepad` advertise full Force Feedback capabilities and forward game rumble/wheel effects (`UI_FF_UPLOAD`, `UI_FF_ERASE`, `EV_FF`, `FF_GAIN`, `FF_AUTOCENTER`) on a dedicated background thread (`cpit-ff`) without stalling input latency. Active effects are automatically stopped and erased on profile switch, `cpit release`, disconnect, or daemon exit.
+
+---
+
+## 10. Troubleshooting
+
+- **`Permission denied` opening `/dev/uinput` or `/dev/input/event*`**: Verify your user is in the `input` group (`groups`), your `udev` rule for `/dev/uinput` is active (`ls -l /dev/uinput`), and you logged out/back in after running `usermod`.
+- **Game sees BOTH the physical device and CPit's virtual device (double input)**:
+  - Check `cpit status` to confirm your physical device shows `grabbed` (not `released` or `disconnected`).
+  - Disable **Steam Input** for the game (Steam → Game Properties → Controller → *Disable Steam Input*), as Steam Input can read hidraw directly or remap controllers on top of CPit.
+  - Ensure you launched via `cpit launch -- %command%`, which automatically injects `SDL_GAMECONTROLLER_IGNORE_DEVICES` for all grabbed devices.
+- **Need to use your physical keyboard/stick on the desktop mid-game?** Run `cpit release` (or `cpit release <device_id>`). CPit clears held virtual outputs and drops `EVIOCGRAB` while keeping your virtual devices alive so the game never disconnects; run `cpit grab` when ready to resume.
+- **Profile edits didn't apply**: Run `cpit check` to see the exact YAML or type-validation error. Hot-reload is fail-safe and intentionally keeps your previous working profile active until errors are fixed.
+- **Game exits immediately via an intermediate launcher (e.g. EA/Ubisoft/custom launcher)**: Use `cpit launch --no-revert -- %command%` and switch back manually with `cpit profile idle` when finished.

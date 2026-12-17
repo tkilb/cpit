@@ -117,6 +117,7 @@ cpit launch -- %command%
 - **Statement of AI Use & Engineering Rigor**: [docs/tech/ai-engineering.md](docs/tech/ai-engineering.md)
 - **Changelog**: [CHANGELOG.md](CHANGELOG.md)
 - **Sample Config Templates**: [examples/config/](examples/config/)
+- **Real-World Production Configs** (10+ devices & 25+ game profiles): [tkilb/gamefiles](https://github.com/tkilb/gamefiles) (`cpit/`)
 
 ## License
 
