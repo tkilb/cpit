@@ -12,7 +12,7 @@ This file defines the non-negotiable architectural invariants, coding standards,
 ## Session Protocol
 1. **Start of session**: Read `.planning/STATE.md` first to see the current phase, completed work, active decisions, and next step.
 2. **One phase at a time**: Implement one phase (or clearly scoped sub-task) from `plan.md`, keeping diffs focused and auditable.
-3. **Keep docs in sync**: Whenever a phase changes architecture, IPC, CLI flags, YAML schema, or translators, update the relevant files in `docs/tech/` and `docs/user/`.
+3. **Keep docs in sync**: Whenever a phase changes architecture, IPC, CLI flags, YAML schema, or translators, update the relevant files in `docs/tech/` and `docs/user/`. Specifically, **whenever any translator is added, modified, or removed, you MUST update [docs/user/translators.md](docs/user/translators.md), [docs/user/mapping-schema.md](docs/user/mapping-schema.md), and [docs/user/README.md](docs/user/README.md) in the same commit**.
 4. **Verify before finishing**: Run `./scripts/verify.sh` and ensure all checks and tests pass with zero warnings.
 5. **End of session**: Update `.planning/STATE.md` with what was completed, any new decisions/trade-offs, and the exact next step.
 6. **Commit after each feature/phase**: Once verified, commit each completed feature or phase as its own Conventional Commit. Any subsequent QA corrections must be committed as a separate `fix:` commit rather than amended into the feature commit.

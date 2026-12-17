@@ -5,6 +5,9 @@
 # User Guide
 
 - [Getting Started & Walkthroughs](user/README.md)
+- [YAML Mapping Schema Reference](user/mapping-schema.md)
+- [Translators Reference](user/translators.md)
+- [Deadzones & Response Curves](user/deadzones-and-curves.md)
 - [Steam & Wrapper Launch Options](user/launch-options.md)
 
 # Technical Reference

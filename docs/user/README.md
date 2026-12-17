@@ -344,6 +344,8 @@ cpit launch --profile flight-sim -- fgfs
 
 ## 6. Configuration Layout & YAML Reference
 
+> For the complete field-by-field reference of every device option, profile option, output target prefix, translator, curve option, and `cpit check` validation rule, see [YAML Mapping Schema Reference](mapping-schema.md).
+
 ```text
 ~/.config/cpit/
 ├── devices/
