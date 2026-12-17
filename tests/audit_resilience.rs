@@ -364,3 +364,117 @@ fn aud05_sigterm_shuts_down_daemon_cleanly_and_removes_runtime_files() {
     );
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn aud06_inline_str_supports_max_255_byte_capacity_and_utf8_truncation() {
+    use cpit::telemetry::InlineStr;
+
+    let long_ascii = "a".repeat(300);
+    let s = InlineStr::<255>::from_str_trunc(&long_ascii);
+    assert_eq!(s.as_str().len(), 255);
+
+    // 64 * 4 = 256 bytes of 4-byte emoji -> must truncate cleanly to 252 bytes (63 emoji).
+    let long_utf8 = "🎮".repeat(64);
+    let u = InlineStr::<255>::from_str_trunc(&long_utf8);
+    assert_eq!(u.as_str().len(), 252);
+    assert_eq!(u.as_str().chars().count(), 63);
+}
+
+#[test]
+fn aud07_large_burst_and_reset_all_exceeding_64_outputs_never_drop_events() {
+    // 10 physical buttons each fanning out via `multi` to 8 virtual keys = 80 simultaneous held keys (> 64).
+    let mut prof_yaml = String::from("virtual_devices:\n  keyboard: true\nmaps:\n");
+    for i in 0..10u16 {
+        let btn_name = format!("BTN_TRIGGER_HAPPY{}", i + 1);
+        let keys: Vec<String> = (0..8)
+            .map(|k| {
+                let key_idx = i * 8 + k;
+                if key_idx < 56 {
+                    format!("joy_btn:{}", key_idx + 1)
+                } else {
+                    let k_names = [
+                        "KEY_A", "KEY_B", "KEY_C", "KEY_D", "KEY_E", "KEY_F", "KEY_G", "KEY_H",
+                        "KEY_I", "KEY_J", "KEY_K", "KEY_L", "KEY_M", "KEY_N", "KEY_O", "KEY_P",
+                        "KEY_Q", "KEY_R", "KEY_S", "KEY_T", "KEY_U", "KEY_V", "KEY_W", "KEY_X",
+                    ];
+                    format!("key:{}", k_names[(key_idx - 56) as usize])
+                }
+            })
+            .collect();
+        prof_yaml.push_str(&format!(
+            "  - {{ from: stick.{btn_name}, to: {{ multi: [{}] }} }}\n",
+            keys.join(", ")
+        ));
+    }
+    prof_yaml = prof_yaml.replace(
+        "virtual_devices:\n  keyboard: true",
+        "virtual_devices:\n  keyboard: true\n  joystick: true",
+    );
+
+    let mut backend = FakeBackend::new(vec![("stick", STICK_YAML)], vec![("big", &prof_yaml)]);
+    let stick_hw = FakeEvdevShared::new(PhysicalDeviceInfo {
+        path: PathBuf::from("/dev/input/event1"),
+        vendor: 0x231d,
+        product: 0x0200,
+        name: "Stick".into(),
+        phys: "usb-1".into(),
+    });
+    backend.add_hardware(stick_hw.clone());
+
+    let cfg = backend.load_config().unwrap();
+    let hw = backend.hardware_infos();
+    let mut state = DaemonState::new(backend, cfg, NoopObserver);
+    state.sync_hardware(hw);
+    state.switch_profile("big").unwrap();
+
+    // Press all 10 buttons in a single burst -> produces 80 press events (> OutBuf<64>).
+    {
+        let mut s = stick_hw.borrow_mut();
+        for i in 0..10u16 {
+            s.push(InputEvent::new(EV_KEY, BTN_TRIGGER_HAPPY1 + i, 1));
+        }
+    }
+    state.process_device_events(0, 100).unwrap();
+    let presses = state.backend().take_outputs();
+    assert_eq!(
+        presses.len(),
+        80,
+        "all 80 press events must be flushed without dropping"
+    );
+    assert!(presses.iter().all(|e| e.value == 1));
+
+    // Switch to idle -> reset_all_streaming must emit all 80 release events with 0 drops.
+    state.switch_profile("idle").unwrap();
+    let releases = state.backend().take_outputs();
+    assert_eq!(
+        releases.len(),
+        80,
+        "all 80 release events must be flushed on reset_all without dropping"
+    );
+    assert!(releases.iter().all(|e| e.value == 0));
+}
+
+#[test]
+fn aud08_hotplug_filter_excludes_all_cpit_virtual_devices_but_allows_real_xbox360() {
+    use cpit::io::udev::is_cpit_virtual_device_name;
+    use cpit::io::uinput::VirtualDeviceDescriptor;
+
+    for kind in [
+        VirtualDeviceKind::VKeyboard,
+        VirtualDeviceKind::VMouse,
+        VirtualDeviceKind::VJoystick,
+        VirtualDeviceKind::VGamepad,
+    ] {
+        let desc = VirtualDeviceDescriptor::for_kind(kind, 16);
+        assert!(
+            is_cpit_virtual_device_name(desc.name),
+            "expected '{}' to be filtered as a CPit virtual device",
+            desc.name
+        );
+    }
+
+    assert!(!is_cpit_virtual_device_name("Microsoft X-Box 360 pad"));
+    assert!(!is_cpit_virtual_device_name(
+        "Logitech G920 Driving Force Racing Wheel"
+    ));
+}

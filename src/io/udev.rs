@@ -61,6 +61,14 @@ fn is_event_node_name(name: &str) -> bool {
         .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// Returns `true` if `name` belongs to one of CPit's own virtual `uinput` devices.
+///
+/// Filtering these out prevents self-grab feedback loops (especially for
+/// `CPit V-Gamepad`, which mimics an Xbox 360 `0x045e:0x028e` VID/PID).
+pub fn is_cpit_virtual_device_name(name: &str) -> bool {
+    name.starts_with("CPit V-")
+}
+
 impl HotplugMonitor for LinuxHotplugMonitor {
     #[inline]
     fn raw_fd(&self) -> RawFd {
@@ -79,9 +87,11 @@ impl HotplugMonitor for LinuxHotplugMonitor {
                 continue;
             }
             let path = entry.path();
-            // Skip unreadable nodes (e.g. non-accessible devices) without failing enumeration.
+            // Skip unreadable nodes and CPit's own virtual devices without failing enumeration.
             if let Ok(info) = query_device_info(&path) {
-                devices.push(info);
+                if !is_cpit_virtual_device_name(&info.name) {
+                    devices.push(info);
+                }
             }
         }
         devices.sort_by(|a, b| a.path.cmp(&b.path));
@@ -137,7 +147,9 @@ impl HotplugMonitor for LinuxHotplugMonitor {
                                     events.push(HotplugEvent::Removed(path));
                                 } else if (ev.mask & (libc::IN_CREATE | libc::IN_ATTRIB)) != 0 {
                                     if let Ok(info) = query_device_info(&path) {
-                                        events.push(HotplugEvent::Added(info));
+                                        if !is_cpit_virtual_device_name(&info.name) {
+                                            events.push(HotplugEvent::Added(info));
+                                        }
                                     }
                                 }
                             }

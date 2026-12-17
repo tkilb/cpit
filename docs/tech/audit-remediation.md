@@ -26,9 +26,9 @@ The audit identified **16 actionable items** across reliability, memory/type sou
 | **AUD-03** | High | Panic Safety | `src/daemon/state.rs:265-310`, `src/daemon/hot_reload.rs:24-26` | Partial `create_uinput` failure desyncs `physical_devices` length (OOB panic risk) | Fixed (`tests/audit_resilience.rs`) |
 | **AUD-04** | High | Event Loop | `src/daemon/mod.rs:239-244`, `src/ff.rs:498-503` | Device unplug (`ENODEV`/`EPOLLHUP`/`EPOLLERR`) can spin `epoll`/`poll` at 100% CPU | Fixed (`tests/audit_resilience.rs`) |
 | **AUD-05** | Medium | Lifecycle | `src/daemon/mod.rs:143-253`, `systemd/cpit.service` | Missing `SIGTERM`/`SIGINT` handling leaves stale `state.json` and `cpit.sock` | Fixed (`tests/audit_resilience.rs`) |
-| **AUD-06** | Medium | Soundness | `src/telemetry.rs:40-68` | `pub struct InlineStr<const N: usize>` truncates `len as u8` for `N > 255` (UB risk) | Open |
-| **AUD-07** | Medium | Stuck Outputs | `src/daemon/state.rs:398-410, 841-848` | `OutBuf<64>` overflow silently drops events during bursts or large `reset_all()` | Open |
-| **AUD-08** | Medium | Device Safety | `src/io/udev.rs:70-89`, `src/io/uinput.rs:108-115` | Self-grab feedback loop risk with `CPit V-Gamepad` (`0x045e:0x028e`) | Open |
+| **AUD-06** | Medium | Soundness | `src/telemetry.rs:40-68` | `pub struct InlineStr<const N: usize>` truncates `len as u8` for `N > 255` (UB risk) | Fixed (`tests/audit_resilience.rs`) |
+| **AUD-07** | Medium | Stuck Outputs | `src/daemon/state.rs:398-410, 841-848` | `OutBuf<64>` overflow silently drops events during bursts or large `reset_all()` | Fixed (`tests/audit_resilience.rs`) |
+| **AUD-08** | Medium | Device Safety | `src/io/udev.rs:70-89`, `src/io/uinput.rs:108-115` | Self-grab feedback loop risk with `CPit V-Gamepad` (`0x045e:0x028e`) | Fixed (`tests/audit_resilience.rs`) |
 | **AUD-09** | Medium | Validation | `src/compiler/mod.rs:666-1039`, `src/config/yaml.rs:828-1099` | Missing input/output `ev_type`, disabled V-Device, `EV_REL`, and non-finite float checks | Open |
 | **AUD-10** | Medium | Companion IPC | `src/daemon/state.rs:718-779` | `AxisOffset`/`GetAxis` hardcode `-32767..32767` instead of per-V-Device axis range | Open |
 | **AUD-11** | Perf | Hot Path | `src/translators/group.rs:156` | `Thumbstick` calls libm `f32::hypot` on bounded `[-1, 1]` inputs instead of `sqrt` | Open |

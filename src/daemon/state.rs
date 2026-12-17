@@ -235,10 +235,14 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
                         .is_some_and(|d| d.source.device_info().path == path);
                     if matches_path {
                         self.out_buf.clear();
-                        self.active_profile.reset_device(
+                        let vdevs = &mut self.virtual_devices;
+                        self.active_profile.reset_device_streaming(
                             idx,
                             &mut self.out_buf,
                             &mut self.observer,
+                            |buf| {
+                                let _ = flush_buf_to_vdevs(vdevs, buf);
+                            },
                         );
                         let _ = self.flush_out_buf();
                         self.physical_devices[idx] = None;
@@ -279,8 +283,15 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
             return;
         }
         self.out_buf.clear();
-        self.active_profile
-            .reset_device(device_idx, &mut self.out_buf, &mut self.observer);
+        let vdevs = &mut self.virtual_devices;
+        self.active_profile.reset_device_streaming(
+            device_idx,
+            &mut self.out_buf,
+            &mut self.observer,
+            |buf| {
+                let _ = flush_buf_to_vdevs(vdevs, buf);
+            },
+        );
         let _ = self.flush_out_buf();
         self.physical_devices[device_idx] = None;
         self.fd_generation = self.fd_generation.wrapping_add(1);
@@ -384,8 +395,15 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
         let targets = self.resolve_device_indices(device_id)?;
         for idx in targets {
             self.out_buf.clear();
-            self.active_profile
-                .reset_device(idx, &mut self.out_buf, &mut self.observer);
+            let vdevs = &mut self.virtual_devices;
+            self.active_profile.reset_device_streaming(
+                idx,
+                &mut self.out_buf,
+                &mut self.observer,
+                |buf| {
+                    let _ = flush_buf_to_vdevs(vdevs, buf);
+                },
+            );
             let _ = self.flush_out_buf();
 
             if let Some(active) = self.physical_devices[idx].as_mut() {
@@ -459,6 +477,10 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
 
             self.out_buf.clear();
             for i in 0..read_count {
+                if self.out_buf.remaining() < 16 {
+                    self.apply_axis_offsets_to_out_buf();
+                    self.flush_out_buf()?;
+                }
                 let ev = self.event_buf[i];
                 self.active_profile.handle_event(
                     device_idx,
@@ -894,9 +916,15 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
         }
         self.out_buf.clear();
         for (target, _) in self.ipc_taps.drain(..) {
+            if self.out_buf.remaining() == 0 {
+                let _ = flush_buf_to_vdevs(&mut self.virtual_devices, &mut self.out_buf);
+            }
             self.out_buf.push(target.event(0));
         }
         for target in self.ipc_holds.drain(..) {
+            if self.out_buf.remaining() == 0 {
+                let _ = flush_buf_to_vdevs(&mut self.virtual_devices, &mut self.out_buf);
+            }
             self.out_buf.push(target.event(0));
         }
         for (target, _) in self.ipc_axis_deadlines.drain(..) {
@@ -905,6 +933,9 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
             if code_idx < ABS_COUNT {
                 self.ipc_axis_offsets[dev_idx][code_idx] = 0;
                 let base = self.last_axis_base[dev_idx][code_idx];
+                if self.out_buf.remaining() == 0 {
+                    let _ = flush_buf_to_vdevs(&mut self.virtual_devices, &mut self.out_buf);
+                }
                 self.out_buf.push(target.event(base));
             }
         }
@@ -915,8 +946,11 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
         self.clear_ipc_outputs();
         self.last_axis_base = [[0; ABS_COUNT]; 4];
         self.out_buf.clear();
+        let vdevs = &mut self.virtual_devices;
         self.active_profile
-            .reset_all(&mut self.out_buf, &mut self.observer);
+            .reset_all_streaming(&mut self.out_buf, &mut self.observer, |buf| {
+                let _ = flush_buf_to_vdevs(vdevs, buf);
+            });
         let _ = self.flush_out_buf();
     }
 
@@ -994,29 +1028,36 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
     /// Flushes `self.out_buf` to each target `uinput` device using fixed stack
     /// buffers (zero heap allocations on the hot path).
     fn flush_out_buf(&mut self) -> io::Result<()> {
-        if self.out_buf.is_empty() {
-            return Ok(());
-        }
-        let mut per_dev = [[OutputEvent::new(VirtualDeviceKind::VKeyboard, 0, 0, 0); 64]; 4];
-        let mut counts = [0usize; 4];
-
-        for &ev in self.out_buf.as_slice() {
-            let idx = ev.device as usize;
-            if counts[idx] < 64 {
-                per_dev[idx][counts[idx]] = ev;
-                counts[idx] += 1;
-            }
-        }
-
-        for kind in ALL_VDEVICES {
-            let idx = kind as usize;
-            if counts[idx] > 0 {
-                if let Some(sink) = self.virtual_devices[idx].as_mut() {
-                    sink.write_events(&per_dev[idx][..counts[idx]])?;
-                }
-            }
-        }
-        self.out_buf.clear();
-        Ok(())
+        flush_buf_to_vdevs(&mut self.virtual_devices, &mut self.out_buf)
     }
+}
+
+fn flush_buf_to_vdevs<U: UinputSink>(
+    virtual_devices: &mut [Option<U>; 4],
+    out_buf: &mut OutBuf<64>,
+) -> io::Result<()> {
+    if out_buf.is_empty() {
+        return Ok(());
+    }
+    let mut per_dev = [[OutputEvent::new(VirtualDeviceKind::VKeyboard, 0, 0, 0); 64]; 4];
+    let mut counts = [0usize; 4];
+
+    for &ev in out_buf.as_slice() {
+        let idx = ev.device as usize;
+        if counts[idx] < 64 {
+            per_dev[idx][counts[idx]] = ev;
+            counts[idx] += 1;
+        }
+    }
+
+    for kind in ALL_VDEVICES {
+        let idx = kind as usize;
+        if counts[idx] > 0 {
+            if let Some(sink) = virtual_devices[idx].as_mut() {
+                sink.write_events(&per_dev[idx][..counts[idx]])?;
+            }
+        }
+    }
+    out_buf.clear();
+    Ok(())
 }

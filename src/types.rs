@@ -180,6 +180,11 @@ impl<const N: usize> OutBuf<N> {
     }
 
     #[inline]
+    pub fn remaining(&self) -> usize {
+        N - self.len
+    }
+
+    #[inline]
     pub fn overflowed(&self) -> bool {
         self.overflowed
     }

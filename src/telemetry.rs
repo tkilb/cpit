@@ -48,6 +48,7 @@ impl<const N: usize> InlineStr<N> {
     /// boundary if `s.len() > N`.
     #[inline]
     pub fn from_str_trunc(s: &str) -> Self {
+        const { assert!(N <= u8::MAX as usize, "InlineStr capacity must be <= 255") };
         let mut buf = [0u8; N];
         let mut end = s.len().min(N);
         while end > 0 && !s.is_char_boundary(end) {

@@ -433,8 +433,24 @@ impl CompiledProfile {
     ///
     /// Called before every profile switch, hot-reload, or global `cpit release`.
     pub fn reset_all(&mut self, out: &mut OutBuf, observer: &mut dyn StateObserver) {
+        self.reset_all_streaming(out, observer, |_| {});
+    }
+
+    /// Streaming variant of [`Self::reset_all`] that invokes `flush` whenever `out`
+    /// approaches capacity so profiles with >64 active outputs never drop a release.
+    pub fn reset_all_streaming<F>(
+        &mut self,
+        out: &mut OutBuf,
+        observer: &mut dyn StateObserver,
+        mut flush: F,
+    ) where
+        F: FnMut(&mut OutBuf),
+    {
         self.active_layers_mask = 1;
         for t in &mut self.translators {
+            if out.remaining() < 16 {
+                flush(out);
+            }
             t.reset(out, observer);
         }
     }
@@ -448,6 +464,20 @@ impl CompiledProfile {
         out: &mut OutBuf,
         observer: &mut dyn StateObserver,
     ) {
+        self.reset_device_streaming(device_idx, out, observer, |_| {});
+    }
+
+    /// Streaming variant of [`Self::reset_device`] that invokes `flush` whenever `out`
+    /// approaches capacity so large per-device resets never drop a release.
+    pub fn reset_device_streaming<F>(
+        &mut self,
+        device_idx: usize,
+        out: &mut OutBuf,
+        observer: &mut dyn StateObserver,
+        mut flush: F,
+    ) where
+        F: FnMut(&mut OutBuf),
+    {
         if device_idx >= MAX_PROFILE_DEVICES {
             return;
         }
@@ -457,6 +487,9 @@ impl CompiledProfile {
 
         for (idx, meta) in self.translator_meta.iter().enumerate() {
             if (meta.device_mask & bit) != 0 {
+                if out.remaining() < 16 {
+                    flush(out);
+                }
                 if let Some(layer_id) = self.translators[idx].reset(out, observer) {
                     if deactivated_count < MAX_LAYERS {
                         deactivated_layers[deactivated_count] = layer_id;
@@ -468,7 +501,14 @@ impl CompiledProfile {
 
         for &layer_id in &deactivated_layers[..deactivated_count] {
             self.active_layers_mask &= !(1u16 << layer_id);
-            self.reset_layer(layer_id, out, observer);
+            for (idx, meta) in self.translator_meta.iter().enumerate() {
+                if meta.layer_id == layer_id {
+                    if out.remaining() < 16 {
+                        flush(out);
+                    }
+                    self.translators[idx].reset(out, observer);
+                }
+            }
         }
     }
 }
