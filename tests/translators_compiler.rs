@@ -756,6 +756,7 @@ fn compiled_profile_reset_device_and_validation_errors() {
     let dev_a = DeviceConfigIr::new("a");
     let dev_b = DeviceConfigIr::new("b");
     let mut profile = ProfileConfigIr::new("multi_dev");
+    profile.virtual_devices.keyboard = true;
     profile.mappings.push(MappingIr {
         layer_id: 0,
         inputs: vec![InputSourceIr::new("a", EV_KEY, BTN_SOUTH)],

@@ -27,6 +27,8 @@ fn unique_temp_dir(prefix: &str) -> PathBuf {
 fn yaml_toggle_inherits_map_entry_name_when_omitted() {
     let dev_yaml = "match: { name: Test Stick }\n";
     let prof_yaml = r#"
+virtual_devices:
+  keyboard: true
 maps:
   - name: Night Vision
     from: stick.BTN_TRIGGER

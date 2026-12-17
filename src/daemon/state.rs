@@ -22,7 +22,7 @@ use crate::protocol::{
 };
 use crate::types::{
     InputEvent, OutBuf, OutputEvent, OutputTarget, StateEvent, StateObserver, TimestampNs,
-    VirtualDeviceKind, DEFAULT_AXIS_MAX, DEFAULT_AXIS_MIN,
+    VirtualDeviceKind,
 };
 
 const ALL_VDEVICES: [VirtualDeviceKind; 4] = [
@@ -807,10 +807,12 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
         let target = self.resolve_active_axis_target(target_spec)?;
         let dev_idx = target.device as usize;
         let code_idx = target.code as usize;
+        let (axis_min, axis_max) = VirtualDeviceDescriptor::axis_range(target.device, target.code);
+        let half_span = ((axis_max as f64) - (axis_min as f64)) * 0.5;
         let delta = if ttl_ms == 0 || offset == 0.0 {
             0
         } else {
-            (offset * DEFAULT_AXIS_MAX as f32).round() as i32
+            ((offset as f64) * half_span).round() as i32
         };
 
         self.ipc_axis_offsets[dev_idx][code_idx] = delta;
@@ -830,9 +832,7 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
         }
 
         let base = self.last_axis_base[dev_idx][code_idx];
-        let combined = base
-            .saturating_add(delta)
-            .clamp(DEFAULT_AXIS_MIN, DEFAULT_AXIS_MAX);
+        let combined = base.saturating_add(delta).clamp(axis_min, axis_max);
         self.out_buf.clear();
         self.out_buf.push(target.event(combined));
         self.flush_out_buf().map_err(|e| e.to_string())?;
@@ -845,8 +845,18 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
         let target = self.resolve_active_axis_target(target_spec)?;
         let dev_idx = target.device as usize;
         let code_idx = target.code as usize;
+        let (axis_min, axis_max) = VirtualDeviceDescriptor::axis_range(target.device, target.code);
         let base = self.last_axis_base[dev_idx][code_idx];
-        Ok((base as f32 / DEFAULT_AXIS_MAX as f32).clamp(-1.0, 1.0))
+        let span = (axis_max as f64) - (axis_min as f64);
+        if span <= 0.0 {
+            return Ok(0.0);
+        }
+        let norm = if axis_min == -axis_max {
+            (base as f64) / (axis_max as f64)
+        } else {
+            (((base as f64) - (axis_min as f64)) / span) * 2.0 - 1.0
+        };
+        Ok((norm as f32).clamp(-1.0, 1.0))
     }
 
     /// Records physical/profile base axis values and adds any active IPC axis offsets in place.
@@ -864,10 +874,9 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
                     if has_offsets {
                         let delta = self.ipc_axis_offsets[dev_idx][code_idx];
                         if delta != 0 {
-                            ev.value = ev
-                                .value
-                                .saturating_add(delta)
-                                .clamp(DEFAULT_AXIS_MIN, DEFAULT_AXIS_MAX);
+                            let (axis_min, axis_max) =
+                                VirtualDeviceDescriptor::axis_range(ev.device, ev.code);
+                            ev.value = ev.value.saturating_add(delta).clamp(axis_min, axis_max);
                         }
                     }
                 }

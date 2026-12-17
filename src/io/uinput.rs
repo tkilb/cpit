@@ -115,6 +115,26 @@ impl VirtualDeviceDescriptor {
             },
         }
     }
+
+    /// Returns the kernel `(min, max)` range configured for `abs_code` on `kind`.
+    #[inline]
+    pub const fn axis_range(kind: VirtualDeviceKind, abs_code: u16) -> (i32, i32) {
+        match kind {
+            VirtualDeviceKind::VJoystick => match abs_code {
+                ABS_HAT0X | ABS_HAT0Y | ABS_HAT1X | ABS_HAT1Y => (-1, 1),
+                _ => (DEFAULT_AXIS_MIN, DEFAULT_AXIS_MAX),
+            },
+            VirtualDeviceKind::VGamepad => match abs_code {
+                ABS_X | ABS_Y | ABS_RX | ABS_RY => (-32768, 32767),
+                ABS_Z | ABS_RZ => (0, 255),
+                ABS_HAT0X | ABS_HAT0Y => (-1, 1),
+                _ => (DEFAULT_AXIS_MIN, DEFAULT_AXIS_MAX),
+            },
+            VirtualDeviceKind::VKeyboard | VirtualDeviceKind::VMouse => {
+                (DEFAULT_AXIS_MIN, DEFAULT_AXIS_MAX)
+            }
+        }
+    }
 }
 
 /// Real Linux `/dev/uinput` virtual device.

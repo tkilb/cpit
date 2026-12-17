@@ -478,3 +478,117 @@ fn aud08_hotplug_filter_excludes_all_cpit_virtual_devices_but_allows_real_xbox36
         "Logitech G920 Driving Force Racing Wheel"
     ));
 }
+
+#[test]
+fn aud09_compile_rejects_mismatched_io_types_disabled_vdevices_and_non_finite_params() {
+    use cpit::config::ConfigSet;
+
+    // 1. Axis input bound to button translator (`btn_to_btn`).
+    let bad_in = r#"
+virtual_devices: { keyboard: true }
+maps:
+  - { from: stick.ABS_X, to: key:KEY_SPACE }
+"#;
+    assert!(ConfigSet::load_from_sources(&[("stick", STICK_YAML)], &[("p", bad_in)]).is_err());
+
+    // 2. Button input bound to axis translator (`axis_to_axis`).
+    let bad_in2 = r#"
+virtual_devices: { joystick: true }
+maps:
+  - { from: stick.BTN_TRIGGER, to: { axis_to_axis: { out: joy_axis:ABS_X } } }
+"#;
+    assert!(ConfigSet::load_from_sources(&[("stick", STICK_YAML)], &[("p", bad_in2)]).is_err());
+
+    // 3. Relative input (`REL_X`) rejected until a relative translator exists.
+    let bad_rel = r#"
+virtual_devices: { mouse: true }
+maps:
+  - { from: stick.REL_X, to: { btn_to_rel: { out: mouse_rel:REL_X, step: 1 } } }
+"#;
+    assert!(ConfigSet::load_from_sources(&[("stick", STICK_YAML)], &[("p", bad_rel)]).is_err());
+
+    // 4. Mismatched output type (`axis_to_axis` targeting `key:KEY_SPACE`).
+    let bad_out = r#"
+virtual_devices: { keyboard: true }
+maps:
+  - { from: stick.ABS_X, to: { axis_to_axis: { out: key:KEY_SPACE } } }
+"#;
+    assert!(ConfigSet::load_from_sources(&[("stick", STICK_YAML)], &[("p", bad_out)]).is_err());
+
+    // 5. Output targeting a disabled virtual device.
+    let disabled_vdev = r#"
+virtual_devices: { joystick: true }
+maps:
+  - { from: stick.BTN_TRIGGER, to: key:KEY_SPACE }
+"#;
+    assert!(
+        ConfigSet::load_from_sources(&[("stick", STICK_YAML)], &[("p", disabled_vdev)]).is_err()
+    );
+
+    // 6. Non-finite float parameter (`sensitivity: .nan` / `.inf`).
+    let non_finite = r#"
+virtual_devices: { joystick: true }
+maps:
+  - { from: stick.ABS_X, to: { axis_to_axis: { out: joy_axis:ABS_X, sensitivity: .nan } } }
+"#;
+    assert!(ConfigSet::load_from_sources(&[("stick", STICK_YAML)], &[("p", non_finite)]).is_err());
+}
+
+#[test]
+fn aud10_companion_axis_offset_and_get_axis_respect_vgamepad_trigger_range() {
+    let prof_yaml = r#"
+virtual_devices:
+  gamepad: true
+maps:
+  - from: stick.ABS_Z
+    to:
+      axis_to_axis:
+        out: gamepad_axis:ABS_Z
+        out_min: 0
+        out_max: 255
+"#;
+    let mut backend = FakeBackend::new(vec![("stick", STICK_YAML)], vec![("gp", prof_yaml)]);
+    let stick_hw = FakeEvdevShared::new(PhysicalDeviceInfo {
+        path: PathBuf::from("/dev/input/event1"),
+        vendor: 0x231d,
+        product: 0x0200,
+        name: "Stick".into(),
+        phys: "usb-1".into(),
+    });
+    backend.add_hardware(stick_hw.clone());
+
+    let cfg = backend.load_config().unwrap();
+    let hw = backend.hardware_infos();
+    let mut state = DaemonState::new(backend, cfg, NoopObserver);
+    state.sync_hardware(hw);
+    state.switch_profile("gp").unwrap();
+
+    // Physical midpoint (0 in -32767..32767) -> 128 on VGamepad trigger (0..255).
+    stick_hw
+        .borrow_mut()
+        .push(InputEvent::new(EV_ABS, ABS_Z, 0));
+    state.process_device_events(0, 100).unwrap();
+    let outputs = state.backend().take_outputs();
+    assert_eq!(outputs.last().unwrap().value, 128);
+
+    // `get_axis_base` should report ~0.0 (midpoint of 0..255), NOT 128/32767.
+    let base_norm = state.get_axis_base("gamepad_axis:ABS_Z").unwrap();
+    assert!(
+        base_norm.abs() < 0.02,
+        "expected ~0.0 for midpoint of 0..255 trigger, got {base_norm}"
+    );
+
+    // Apply +1.0 offset -> adds ~128 and clamps to 255 (NOT 32767!).
+    state
+        .set_axis_offset("gamepad_axis:ABS_Z", 1.0, 500, 200)
+        .unwrap();
+    let offset_out = state.backend().take_outputs();
+    assert_eq!(offset_out.last().unwrap().value, 255);
+
+    // Apply -2.0 offset -> clamps to 0 (NOT -32767!).
+    state
+        .set_axis_offset("gamepad_axis:ABS_Z", -2.0, 500, 300)
+        .unwrap();
+    let offset_low = state.backend().take_outputs();
+    assert_eq!(offset_low.last().unwrap().value, 0);
+}

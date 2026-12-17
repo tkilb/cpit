@@ -62,6 +62,8 @@ fn builds_sdl_ignore_devices_for_grabbed_devices_and_preserves_existing() {
         &[(
             "sim",
             r#"
+virtual_devices:
+  keyboard: true
 devices:
   orion2: { grab: false }
 maps:

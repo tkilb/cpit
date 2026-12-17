@@ -29,8 +29,8 @@ The audit identified **16 actionable items** across reliability, memory/type sou
 | **AUD-06** | Medium | Soundness | `src/telemetry.rs:40-68` | `pub struct InlineStr<const N: usize>` truncates `len as u8` for `N > 255` (UB risk) | Fixed (`tests/audit_resilience.rs`) |
 | **AUD-07** | Medium | Stuck Outputs | `src/daemon/state.rs:398-410, 841-848` | `OutBuf<64>` overflow silently drops events during bursts or large `reset_all()` | Fixed (`tests/audit_resilience.rs`) |
 | **AUD-08** | Medium | Device Safety | `src/io/udev.rs:70-89`, `src/io/uinput.rs:108-115` | Self-grab feedback loop risk with `CPit V-Gamepad` (`0x045e:0x028e`) | Fixed (`tests/audit_resilience.rs`) |
-| **AUD-09** | Medium | Validation | `src/compiler/mod.rs:666-1039`, `src/config/yaml.rs:828-1099` | Missing input/output `ev_type`, disabled V-Device, `EV_REL`, and non-finite float checks | Open |
-| **AUD-10** | Medium | Companion IPC | `src/daemon/state.rs:718-779` | `AxisOffset`/`GetAxis` hardcode `-32767..32767` instead of per-V-Device axis range | Open |
+| **AUD-09** | Medium | Validation | `src/compiler/mod.rs:666-1039`, `src/config/yaml.rs:828-1099` | Missing input/output `ev_type`, disabled V-Device, `EV_REL`, and non-finite float checks | Fixed (`tests/audit_resilience.rs`) |
+| **AUD-10** | Medium | Companion IPC | `src/daemon/state.rs:718-779` | `AxisOffset`/`GetAxis` hardcode `-32767..32767` instead of per-V-Device axis range | Fixed (`tests/audit_resilience.rs`) |
 | **AUD-11** | Perf | Hot Path | `src/translators/group.rs:156` | `Thumbstick` calls libm `f32::hypot` on bounded `[-1, 1]` inputs instead of `sqrt` | Open |
 | **AUD-12** | Perf | Hot Path | `src/compiler/mod.rs:278` | `handle_event` takes `&mut dyn StateObserver`, preventing `NoopObserver` elimination | Open |
 | **AUD-13** | Perf/Sync | Concurrency | `src/telemetry.rs:199` | `notified.swap(true, Ordering::Release)` has relaxed load semantics (use `AcqRel`/`SeqCst`) | Open |

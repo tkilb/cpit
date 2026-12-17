@@ -16,8 +16,8 @@ use crate::translators::group::{Chord, CombinedAxis, LayerSwitch, Thumbstick, MA
 use crate::translators::stateful::{Multi, Pulse, Signal, Toggle, MAX_MULTI_TARGETS};
 use crate::translators::Translator;
 use crate::types::{
-    AxisCalibration, InputEvent, OutBuf, StateObserver, TimestampNs, VirtualDevicesConfig,
-    DEFAULT_AXIS_MAX, DEFAULT_AXIS_MIN,
+    AxisCalibration, InputEvent, OutBuf, OutputTarget, StateObserver, TimestampNs,
+    VirtualDeviceKind, VirtualDevicesConfig, DEFAULT_AXIS_MAX, DEFAULT_AXIS_MIN,
 };
 
 /// Maximum number of layers per profile (`0` = base, `1..16` = modifier layers).
@@ -49,6 +49,19 @@ pub enum CompileError {
         translator: &'static str,
         expected: &'static str,
         got_ev_type: u16,
+    },
+    InvalidOutputType {
+        translator: &'static str,
+        expected: &'static str,
+        got_ev_type: u16,
+    },
+    DisabledVirtualDevice {
+        translator: &'static str,
+        device: VirtualDeviceKind,
+    },
+    NonFiniteParameter {
+        translator: &'static str,
+        param: &'static str,
     },
     TooManyMultiTargets {
         max: usize,
@@ -99,6 +112,21 @@ impl fmt::Display for CompileError {
                 f,
                 "{translator} requires {expected} input(s), got event type 0x{got_ev_type:02x}"
             ),
+            Self::InvalidOutputType {
+                translator,
+                expected,
+                got_ev_type,
+            } => write!(
+                f,
+                "{translator} requires {expected} output target(s), got event type 0x{got_ev_type:02x}"
+            ),
+            Self::DisabledVirtualDevice { translator, device } => write!(
+                f,
+                "{translator} targets {device:?}, which is not enabled in profile virtual_devices"
+            ),
+            Self::NonFiniteParameter { translator, param } => {
+                write!(f, "{translator} parameter '{param}' must be finite")
+            }
             Self::TooManyMultiTargets { max, got } => {
                 write!(
                     f,
@@ -585,7 +613,8 @@ pub fn compile(
             return Err(CompileError::InvalidLayerId(mapping.layer_id));
         }
 
-        let (translator, is_timer, is_key_driven) = compile_translator(mapping)?;
+        let (translator, is_timer, is_key_driven) =
+            compile_translator(mapping, profile.virtual_devices)?;
 
         let translator_idx =
             u16::try_from(translators.len()).map_err(|_| CompileError::TooManyTranslators)?;
@@ -703,8 +732,61 @@ fn validate_deadzone(inner: f32, outer: f32) -> Result<(), CompileError> {
     Ok(())
 }
 
+fn validate_finite(
+    translator: &'static str,
+    param: &'static str,
+    v: f32,
+) -> Result<(), CompileError> {
+    if !v.is_finite() {
+        return Err(CompileError::NonFiniteParameter { translator, param });
+    }
+    Ok(())
+}
+
+fn validate_inputs_ev_type(
+    translator: &'static str,
+    inputs: &[crate::config::ir::InputSourceIr],
+    expected_ev_type: u16,
+    expected_label: &'static str,
+) -> Result<(), CompileError> {
+    for input in inputs {
+        if input.ev_type != expected_ev_type {
+            return Err(CompileError::InvalidInputType {
+                translator,
+                expected: expected_label,
+                got_ev_type: input.ev_type,
+            });
+        }
+    }
+    Ok(())
+}
+
+fn validate_output_target(
+    translator: &'static str,
+    target: OutputTarget,
+    expected_ev_type: u16,
+    expected_label: &'static str,
+    vdevs: VirtualDevicesConfig,
+) -> Result<(), CompileError> {
+    if target.ev_type != expected_ev_type {
+        return Err(CompileError::InvalidOutputType {
+            translator,
+            expected: expected_label,
+            got_ev_type: target.ev_type,
+        });
+    }
+    if !vdevs.is_enabled(target.device) {
+        return Err(CompileError::DisabledVirtualDevice {
+            translator,
+            device: target.device,
+        });
+    }
+    Ok(())
+}
+
 fn compile_translator(
     mapping: &crate::config::ir::MappingIr,
+    vdevs: VirtualDevicesConfig,
 ) -> Result<(Translator, bool, bool), CompileError> {
     let n = mapping.inputs.len();
     match &mapping.spec {
@@ -716,6 +798,8 @@ fn compile_translator(
                     got: n,
                 });
             }
+            validate_inputs_ev_type("btn_to_btn", &mapping.inputs, EV_KEY, "button (EV_KEY)")?;
+            validate_output_target("btn_to_btn", *out, EV_KEY, "button/key (EV_KEY)", vdevs)?;
             Ok((Translator::BtnToBtn(BtnToBtn::new(*out)), false, true))
         }
         TranslatorSpec::BtnToAxis {
@@ -730,6 +814,8 @@ fn compile_translator(
                     got: n,
                 });
             }
+            validate_inputs_ev_type("btn_to_axis", &mapping.inputs, EV_KEY, "button (EV_KEY)")?;
+            validate_output_target("btn_to_axis", *out, EV_ABS, "axis (EV_ABS)", vdevs)?;
             Ok((
                 Translator::BtnToAxis(BtnToAxis::new(*out, *pressed_value, *released_value)),
                 false,
@@ -748,6 +834,8 @@ fn compile_translator(
                     got: n,
                 });
             }
+            validate_inputs_ev_type("btn_to_rel", &mapping.inputs, EV_KEY, "button (EV_KEY)")?;
+            validate_output_target("btn_to_rel", *out, EV_REL, "relative (EV_REL)", vdevs)?;
             let is_timer = repeat_interval_ns.is_some_and(|iv| iv > 0);
             Ok((
                 Translator::BtnToRel(BtnToRel::new(*out, *step, *repeat_interval_ns)),
@@ -772,7 +860,10 @@ fn compile_translator(
                     got: n,
                 });
             }
+            validate_inputs_ev_type("axis_to_axis", &mapping.inputs, EV_ABS, "axis (EV_ABS)")?;
+            validate_output_target("axis_to_axis", *out, EV_ABS, "axis (EV_ABS)", vdevs)?;
             validate_deadzone(*deadzone, *outer_deadzone)?;
+            validate_finite("axis_to_axis", "sensitivity", *sensitivity)?;
             let compiled_curve = CompiledCurve::compile(curve)?;
             Ok((
                 Translator::AxisToAxis(AxisToAxis::new(
@@ -802,6 +893,9 @@ fn compile_translator(
                     got: n,
                 });
             }
+            validate_inputs_ev_type("axis_to_btn", &mapping.inputs, EV_ABS, "axis (EV_ABS)")?;
+            validate_output_target("axis_to_btn", *out, EV_KEY, "button/key (EV_KEY)", vdevs)?;
+            validate_finite("axis_to_btn", "threshold", *threshold)?;
             Ok((
                 Translator::AxisToBtn(AxisToBtn::new(*out, *threshold, *invert, *direction)),
                 false,
@@ -821,6 +915,8 @@ fn compile_translator(
                     got: n,
                 });
             }
+            validate_inputs_ev_type("axis_to_signal", &mapping.inputs, EV_ABS, "axis (EV_ABS)")?;
+            validate_finite("axis_to_signal", "threshold", *threshold)?;
             Ok((
                 Translator::AxisToSignal(AxisToSignal::new(
                     name.clone(),
@@ -848,7 +944,10 @@ fn compile_translator(
                     got: n,
                 });
             }
+            validate_inputs_ev_type("axis_to_rel", &mapping.inputs, EV_ABS, "axis (EV_ABS)")?;
+            validate_output_target("axis_to_rel", *out, EV_REL, "relative (EV_REL)", vdevs)?;
             validate_deadzone(*deadzone, *outer_deadzone)?;
+            validate_finite("axis_to_rel", "sensitivity", *sensitivity)?;
             let compiled_curve = CompiledCurve::compile(curve)?;
             Ok((
                 Translator::AxisToRel(AxisToRel::new(
@@ -876,6 +975,9 @@ fn compile_translator(
                     got: n,
                 });
             }
+            validate_inputs_ev_type("pedal_to_btn", &mapping.inputs, EV_ABS, "axis (EV_ABS)")?;
+            validate_output_target("pedal_to_btn", *out, EV_KEY, "button/key (EV_KEY)", vdevs)?;
+            validate_finite("pedal_to_btn", "threshold", *threshold)?;
             Ok((
                 Translator::PedalToBtn(PedalToBtn::new(*out, *threshold, *invert)),
                 false,
@@ -895,6 +997,8 @@ fn compile_translator(
                     got: n,
                 });
             }
+            validate_inputs_ev_type("pedal_to_numpad", &mapping.inputs, EV_ABS, "axis (EV_ABS)")?;
+            validate_finite("pedal_to_numpad", "hysteresis", *hysteresis)?;
             if bands.is_empty() {
                 return Err(CompileError::EmptyPedalBands);
             }
@@ -903,6 +1007,17 @@ fn compile_translator(
                     max: MAX_PEDAL_BANDS,
                     got: bands.len(),
                 });
+            }
+            for b in bands {
+                validate_finite("pedal_to_numpad", "band.min", b.min)?;
+                validate_finite("pedal_to_numpad", "band.max", b.max)?;
+                validate_output_target(
+                    "pedal_to_numpad",
+                    b.out,
+                    EV_KEY,
+                    "button/key (EV_KEY)",
+                    vdevs,
+                )?;
             }
             let is_timer = matches!(mode, BandMode::Pulse { .. });
             Ok((
@@ -919,6 +1034,8 @@ fn compile_translator(
                     got: n,
                 });
             }
+            validate_inputs_ev_type("toggle", &mapping.inputs, EV_KEY, "button (EV_KEY)")?;
+            validate_output_target("toggle", *out, EV_KEY, "button/key (EV_KEY)", vdevs)?;
             Ok((
                 Translator::Toggle(Toggle::new(*out, name.clone())),
                 false,
@@ -933,6 +1050,8 @@ fn compile_translator(
                     got: n,
                 });
             }
+            validate_inputs_ev_type("pulse", &mapping.inputs, EV_KEY, "button (EV_KEY)")?;
+            validate_output_target("pulse", *out, EV_KEY, "button/key (EV_KEY)", vdevs)?;
             Ok((
                 Translator::Pulse(Pulse::new(*out, *duration_ns)),
                 true,
@@ -947,14 +1066,7 @@ fn compile_translator(
                     got: n,
                 });
             }
-            let ev_type = mapping.inputs[0].ev_type;
-            if ev_type != EV_KEY {
-                return Err(CompileError::InvalidInputType {
-                    translator: "signal",
-                    expected: "button (EV_KEY)",
-                    got_ev_type: ev_type,
-                });
-            }
+            validate_inputs_ev_type("signal", &mapping.inputs, EV_KEY, "button (EV_KEY)")?;
             Ok((Translator::Signal(Signal::new(name.clone())), false, true))
         }
         TranslatorSpec::Multi { targets } => {
@@ -965,11 +1077,15 @@ fn compile_translator(
                     got: n,
                 });
             }
+            validate_inputs_ev_type("multi", &mapping.inputs, EV_KEY, "button (EV_KEY)")?;
             if targets.len() > MAX_MULTI_TARGETS {
                 return Err(CompileError::TooManyMultiTargets {
                     max: MAX_MULTI_TARGETS,
                     got: targets.len(),
                 });
+            }
+            for &t in targets {
+                validate_output_target("multi", t, EV_KEY, "button/key (EV_KEY)", vdevs)?;
             }
             Ok((Translator::Multi(Multi::new(targets)), false, true))
         }
@@ -981,6 +1097,8 @@ fn compile_translator(
                     got: n,
                 });
             }
+            validate_inputs_ev_type("chord", &mapping.inputs, EV_KEY, "button (EV_KEY)")?;
+            validate_output_target("chord", *out, EV_KEY, "button/key (EV_KEY)", vdevs)?;
             Ok((Translator::Chord(Chord::new(*out, n as u8)), false, true))
         }
         TranslatorSpec::CombinedAxis {
@@ -1002,7 +1120,10 @@ fn compile_translator(
                     got: n,
                 });
             }
+            validate_inputs_ev_type("combined_axis", &mapping.inputs, EV_ABS, "axis (EV_ABS)")?;
+            validate_output_target("combined_axis", *out, EV_ABS, "axis (EV_ABS)", vdevs)?;
             validate_deadzone(*deadzone, *outer_deadzone)?;
+            validate_finite("combined_axis", "sensitivity", *sensitivity)?;
             let compiled_curve = CompiledCurve::compile(curve)?;
             Ok((
                 Translator::CombinedAxis(CombinedAxis::new(
@@ -1040,7 +1161,11 @@ fn compile_translator(
                     got: n,
                 });
             }
+            validate_inputs_ev_type("thumbstick", &mapping.inputs, EV_ABS, "axis (EV_ABS)")?;
+            validate_output_target("thumbstick", *out_x, EV_ABS, "axis (EV_ABS)", vdevs)?;
+            validate_output_target("thumbstick", *out_y, EV_ABS, "axis (EV_ABS)", vdevs)?;
             validate_deadzone(*deadzone, *outer_deadzone)?;
+            validate_finite("thumbstick", "sensitivity", *sensitivity)?;
             let compiled_curve = CompiledCurve::compile(curve)?;
             Ok((
                 Translator::Thumbstick(Thumbstick::new(
@@ -1067,6 +1192,7 @@ fn compile_translator(
                     got: n,
                 });
             }
+            validate_inputs_ev_type("layer_switch", &mapping.inputs, EV_KEY, "button (EV_KEY)")?;
             if *layer_id == 0 || (*layer_id as usize) >= MAX_LAYERS {
                 return Err(CompileError::InvalidLayerSwitchTarget(*layer_id));
             }
