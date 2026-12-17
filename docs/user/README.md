@@ -280,7 +280,7 @@ If you want to test multi-device merging, DirectInput virtual joystick projectio
 - **DCS World Steam Edition** — Free-to-play on Steam (`steam_app_id: 223750`), includes the TF-51D Mustang and Su-25T Frogfoot for free.
 - **War Thunder** — Free-to-play on Steam (`steam_app_id: 236390`), Linux-native with full Simulator Battles HOTAS/rudder support.
 
-Here is a complete multi-device pattern merging a joystick (`vkb_gladiator`) and Thrustmaster T-LCM sim pedals (`tlcm`) into a single `CPit V-Joystick`:
+Here is a complete multi-device pattern merging a joystick (`vkb_right`) and Thrustmaster T-LCM sim pedals (`tlcm`) into a single `CPit V-Joystick`:
 
 ```yaml
 # ~/.config/cpit/profiles/flight-sim.yaml
@@ -295,12 +295,12 @@ virtual_devices:
 maps:
   # Pitch & Roll with exponent response curves (soft center for formation/refueling)
   - name: Roll
-    from: vkb_gladiator.ABS_X
+    from: vkb_right.ABS_X
     to:
       axis_to_axis: { out: joy_axis:ABS_X, deadzone: 0.04, outer_deadzone: 0.98, curve: 1.8 }
 
   - name: Pitch
-    from: vkb_gladiator.ABS_Y
+    from: vkb_right.ABS_Y
     to:
       axis_to_axis: { out: joy_axis:ABS_Y, deadzone: 0.04, outer_deadzone: 0.98, curve: 1.8 }
 
@@ -313,18 +313,18 @@ maps:
 
   # On-the-fly precision curve layer while holding pinkie trigger
   - name: Precision Shift
-    from: vkb_gladiator.BTN_PINKIE
+    from: vkb_right.BTN_PINKIE
     to: { shift: precision }
 
   - name: Precision Roll
     layer: precision
-    from: vkb_gladiator.ABS_X
+    from: vkb_right.ABS_X
     to:
       axis_to_axis: { out: joy_axis:ABS_X, deadzone: 0.04, curve: 3.0, sensitivity: 0.65 }
 
   - name: Precision Pitch
     layer: precision
-    from: vkb_gladiator.ABS_Y
+    from: vkb_right.ABS_Y
     to:
       axis_to_axis: { out: joy_axis:ABS_Y, deadzone: 0.04, curve: 3.0, sensitivity: 0.65 }
 
@@ -351,7 +351,7 @@ cpit launch --profile flight-sim -- fgfs
 ├── devices/
 │   ├── cyborg.yaml        # Device id defaults to filename stem ("cyborg")
 │   ├── tlcm.yaml
-│   └── vkb_gladiator.yaml
+│   └── vkb_right.yaml
 └── profiles/
     ├── alien-swarm.yaml   # Matched by name or steam_app_id
     └── flight-sim.yaml
@@ -435,7 +435,7 @@ While `cpit daemon` is running, it atomically updates `$XDG_RUNTIME_DIR/cpit/sta
   "profile": "flight-sim",
   "layers": ["precision"],
   "toggles": { "Night Vision": true },
-  "devices": { "vkb_gladiator": "grabbed" },
+  "devices": { "vkb_right": "grabbed" },
   "virtual_devices": ["CPit V-Joystick", "CPit V-Keyboard"],
   "last_event": { "event": "toggle_changed", "name": "Night Vision", "active": true }
 }

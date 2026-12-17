@@ -23,43 +23,43 @@ maps:
     from: tlcm.clutch
 
   - name: Torso Twist X
-    from: vkb_gladiator.ABS_X
+    from: vkb_right.ABS_X
     to:
       axis_to_axis: { out: joy_axis:ABS_X, deadzone: 0.05, outer_deadzone: 0.95, curve: 1.8 }
 
   - name: Torso Pitch Y
-    from: vkb_gladiator.ABS_Y
+    from: vkb_right.ABS_Y
     to:
       axis_to_axis: { out: joy_axis:ABS_Y, deadzone: 0.05, outer_deadzone: 0.95, curve: 1.8 }
 
   - name: Fire Group 1
-    from: vkb_gladiator.trigger
+    from: vkb_right.t1a
     to: joy_btn:1
 
   - name: Fire Group Lock
-    from: vkb_gladiator.thumb
+    from: vkb_right.t1b
     to: { toggle: { name: fire_group_lock, out: joy_btn:2 } }
 
   - name: Sniper Mode Shift
-    from: vkb_gladiator.pinkie
+    from: vkb_right.p1
     to: { shift: sniper }
 
   # Hold pinkie switch for high-precision aiming curve
   - name: Sniper Aim X
     layer: sniper
-    from: vkb_gladiator.ABS_X
+    from: vkb_right.ABS_X
     to:
       axis_to_axis: { out: joy_axis:ABS_X, deadzone: 0.05, outer_deadzone: 0.95, curve: 3.0 }
 
   - name: Sniper Aim Y
     layer: sniper
-    from: vkb_gladiator.ABS_Y
+    from: vkb_right.ABS_Y
     to:
       axis_to_axis: { out: joy_axis:ABS_Y, deadzone: 0.05, outer_deadzone: 0.95, curve: 3.0 }
 
   # Unmapped action inventory: run `cpit todo mw5` to review what still needs binding
   - name: Override Shutdown
-    from: vkb_gladiator.BTN_TOP
+    from: vkb_right.BTN_TOP
     note: bind to key:KEY_O
 
   - name: Night Vision

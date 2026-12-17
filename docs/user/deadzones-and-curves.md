@@ -47,7 +47,7 @@ For the cleanest, most predictable feel across all your games:
 maps:
   # Single axis with inner/outer deadzone and exponent curve
   - name: Pitch
-    from: vkb_gladiator.ABS_Y
+    from: vkb_right.ABS_Y
     to:
       axis_to_axis:
         out: joy_axis:ABS_Y
@@ -67,8 +67,8 @@ maps:
 
   # 2-axis thumbstick with true radial deadzone + cubic curve
   - name: Camera / TDC Slew
-    x: vkb_gladiator.ABS_RX
-    y: vkb_gladiator.ABS_RY
+    x: vkb_right.ABS_RX
+    y: vkb_right.ABS_RY
     to:
       thumbstick:
         out_x: joy_axis:ABS_RX

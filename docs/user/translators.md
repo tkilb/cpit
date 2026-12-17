@@ -19,7 +19,7 @@ Maps a physical button press/release directly to a virtual key or button.
 
 ```yaml
 # Shorthand (recommended)
-- { from: vkb_gladiator.BTN_TRIGGER, to: joy_btn:1 }
+- { from: vkb_right.BTN_TRIGGER, to: joy_btn:1 }
 
 # Explicit form
 - name: Jump
@@ -41,7 +41,7 @@ Sets a virtual absolute axis to `pressed` while held and `released` when let goâ
 
 ```yaml
 - name: Full Airbrake Switch
-  from: vkb_gladiator.BTN_THUMB
+  from: vkb_right.BTN_THUMB
   to: { btn_to_axis: { out: joy_axis:ABS_Z, pressed: 32767, released: -32767 } }
 ```
 
@@ -59,7 +59,7 @@ Emits a relative motion step (`EV_REL`) on button press, and optionally repeats 
 
 ```yaml
 - name: Zoom In (Scroll Up)
-  from: vkb_gladiator.BTN_TOP
+  from: vkb_right.BTN_TOP
   to: { btn_to_rel: { out: mouse_rel:REL_WHEEL, step: 1, repeat_ms: 120 } }
 ```
 
@@ -123,7 +123,7 @@ Edge-triggered momentary telemetry signal for companion tools, HUDs, or scripts 
 
 ```yaml
 - name: Trim Reset Signal
-  from: vkb_gladiator.BTN_BASE
+  from: vkb_right.BTN_BASE
   to: signal:trim_reset
 ```
 
@@ -138,7 +138,7 @@ Activates only when **all** listed physical buttons (2â€“8 inputs) are held simu
 
 ```yaml
 - name: Eject Chord
-  from: [vkb_gladiator.BTN_PINKIE, vkb_gladiator.BTN_THUMB]
+  from: [vkb_right.BTN_PINKIE, vkb_right.BTN_THUMB]
   to: { chord: key:KEY_E }
 ```
 
@@ -153,12 +153,12 @@ Hold-to-shift modifier that activates a named profile layer (up to 15 named laye
 
 ```yaml
 - name: Precision Shift
-  from: vkb_gladiator.BTN_PINKIE
+  from: vkb_right.BTN_PINKIE
   to: { shift: precision }
 
 - name: Precision Roll
   layer: precision
-  from: vkb_gladiator.ABS_X
+  from: vkb_right.ABS_X
   to: { axis_to_axis: { out: joy_axis:ABS_X, deadzone: 0.04, curve: 3.0, sensitivity: 0.65 } }
 ```
 
@@ -182,7 +182,7 @@ Maps a single physical analog axis to a virtual absolute axis with optional inve
 
 ```yaml
 - name: Pitch
-  from: vkb_gladiator.ABS_Y
+  from: vkb_right.ABS_Y
   to:
     axis_to_axis:
       out: joy_axis:ABS_Y
@@ -249,7 +249,7 @@ Converts a physical analog axis deflection into periodic virtual relative events
 
 ```yaml
 - name: Mini-Stick Mouse X
-  from: vkb_gladiator.ABS_RX
+  from: vkb_right.ABS_RX
   to: { axis_to_rel: { out: mouse_rel:REL_X, deadzone: 0.08, sensitivity: 14.0, curve: 2.0, tick_ms: 8 } }
 ```
 
@@ -311,8 +311,8 @@ Maps a 2-axis stick (`x:` + `y:`) with a **true circular radial deadzone** and *
 
 ```yaml
 - name: Right Stick (Radial)
-  x: vkb_gladiator.ABS_RX
-  y: vkb_gladiator.ABS_RY
+  x: vkb_right.ABS_RX
+  y: vkb_right.ABS_RY
   to:
     thumbstick:
       out_x: joy_axis:ABS_RX

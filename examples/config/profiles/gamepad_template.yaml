@@ -8,8 +8,8 @@ virtual_devices:
 
 maps:
   - name: Left Stick
-    x: vkb_gladiator.ABS_X
-    y: vkb_gladiator.ABS_Y
+    x: vkb_right.ABS_X
+    y: vkb_right.ABS_Y
     to:
       thumbstick:
         out_x: gamepad_axis:ABS_X
@@ -18,11 +18,11 @@ maps:
         outer_deadzone: 0.96
         cubic: 0.4
 
-  - { from: vkb_gladiator.trigger, to: gamepad_btn:A }
-  - { from: vkb_gladiator.thumb, to: gamepad_btn:B }
+  - { from: vkb_right.t1a, to: gamepad_btn:A }
+  - { from: vkb_right.t1b, to: gamepad_btn:B }
 
   - name: Pause Chord
-    from: [vkb_gladiator.BTN_BASE, vkb_gladiator.BTN_BASE2]
+    from: [vkb_right.BTN_BASE, vkb_right.BTN_BASE2]
     to: { chord: key:KEY_ESC }
 
   - name: Menu / Start

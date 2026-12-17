@@ -1,0 +1,23 @@
+# Sample device config for VKBsim Gladiator EVO R (right stick).
+# Copy to ~/.config/cpit/devices/vkb_right.yaml and verify vendor/product/name via `evtest`.
+# Firmware: 100% linear response with zero hardware deadzone; CPit owns all deadzones and curves.
+
+id: vkb_right
+match:
+  vendor: 0x231d
+  product: 0x0200
+  name: "VKB-Sim (C) Alex Oz 2023  VKBsim Gladiator EVO R  "
+grab: true
+aliases:
+  x: ABS_X
+  y: ABS_Y
+  rx: ABS_RX
+  ry: ABS_RY
+  twist: ABS_RZ
+  t1a: BTN_TRIGGER
+  t1b: BTN_THUMB
+  i1: BTN_TOP
+  p1: BTN_TOP2
+  hat1u: BTN_PINKIE
+  hat1r: BTN_BASE
+  hat1d: BTN_BASE2
