@@ -45,6 +45,7 @@ pub struct FakeEvdevShared {
     pub open_mode: Option<OpenMode>,
     pub open_count: usize,
     pub is_open: bool,
+    pub next_read_errno: Option<i32>,
 }
 
 impl FakeEvdevShared {
@@ -57,6 +58,7 @@ impl FakeEvdevShared {
             open_mode: None,
             open_count: 0,
             is_open: false,
+            next_read_errno: None,
         }))
     }
 
@@ -86,6 +88,9 @@ impl EvdevSource for FakeEvdev {
 
     fn read_events(&mut self, buf: &mut [InputEvent]) -> io::Result<usize> {
         let mut s = self.shared.borrow_mut();
+        if let Some(errno) = s.next_read_errno.take() {
+            return Err(io::Error::from_raw_os_error(errno));
+        }
         let mut n = 0;
         while n < buf.len() {
             let Some(ev) = s.queue.pop_front() else {
@@ -154,6 +159,7 @@ pub struct FakeBackend {
     pub hardware: BTreeMap<PathBuf, Rc<RefCell<FakeEvdevShared>>>,
     pub output_log: Rc<RefCell<Vec<OutputEvent>>>,
     pub destroyed_vdevice_ids: Rc<RefCell<Vec<u64>>>,
+    pub fail_uinput_kind: Option<VirtualDeviceKind>,
     next_fd: RawFd,
     next_vdev_id: u64,
 }
@@ -172,6 +178,7 @@ impl FakeBackend {
             hardware: BTreeMap::new(),
             output_log: Rc::new(RefCell::new(Vec::new())),
             destroyed_vdevice_ids: Rc::new(RefCell::new(Vec::new())),
+            fail_uinput_kind: None,
             next_fd: 100,
             next_vdev_id: 1,
         }
@@ -222,6 +229,12 @@ impl DaemonBackend for FakeBackend {
         kind: VirtualDeviceKind,
         ff_effects_max: u32,
     ) -> io::Result<Self::Uinput> {
+        if self.fail_uinput_kind == Some(kind) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("injected uinput failure for {kind:?}"),
+            ));
+        }
         let creation_id = self.next_vdev_id;
         self.next_vdev_id += 1;
         Ok(FakeUinput {

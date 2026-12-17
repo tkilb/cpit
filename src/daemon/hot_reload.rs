@@ -21,9 +21,11 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
         // abort and preserve the last known-good active profile.
         let next_profile = new_config.compile_profile(&active_name)?;
 
-        self.config = new_config;
-        self.install_compiled_profile(next_profile)
-            .map_err(ConfigError::Validation)?;
+        let prev_config = core::mem::replace(&mut self.config, new_config);
+        if let Err(err) = self.install_compiled_profile(next_profile) {
+            self.config = prev_config;
+            return Err(ConfigError::Validation(err));
+        }
 
         Ok(())
     }

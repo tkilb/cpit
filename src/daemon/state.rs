@@ -89,6 +89,15 @@ impl DaemonBackend for LinuxBackend {
 pub struct ActivePhysicalDevice<E: EvdevSource> {
     pub source: E,
     pub released_by_user: bool,
+    pub instance_id: u64,
+}
+
+/// Identity key for active Force Feedback routes (prevents redundant resets when
+/// unrelated devices hotplug or release, even if the kernel reuses `RawFd` numbers).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FfRouteKey {
+    pub vdevs: Vec<(VirtualDeviceKind, RawFd, u64)>,
+    pub phys: Option<(RawFd, u64)>,
 }
 
 /// Single-owner hot-path + cold-path daemon state machine.
@@ -97,6 +106,7 @@ pub struct DaemonState<B: DaemonBackend, O: StateObserver> {
     pub(crate) config: ConfigSet,
     pub(crate) active_profile: CompiledProfile,
     pub(crate) virtual_devices: [Option<B::Uinput>; 4],
+    vdev_instance_ids: [u64; 4],
     pub(crate) physical_devices: Vec<Option<ActivePhysicalDevice<B::Evdev>>>,
     pub(crate) known_hardware: Vec<PhysicalDeviceInfo>,
     pub(crate) debouncer: ReloadDebouncer,
@@ -118,6 +128,8 @@ pub struct DaemonState<B: DaemonBackend, O: StateObserver> {
     /// Incremented whenever the set of active physical device FDs changes, so the
     /// `epoll` loop knows to sync its registered device FDs.
     fd_generation: u64,
+    /// Monotonic counter assigning unique instance IDs to opened physical/virtual FDs.
+    next_instance_id: u64,
 }
 
 impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
@@ -127,6 +139,7 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
             config,
             active_profile: CompiledProfile::idle(),
             virtual_devices: [None, None, None, None],
+            vdev_instance_ids: [0; 4],
             physical_devices: Vec::new(),
             known_hardware: Vec::new(),
             debouncer: ReloadDebouncer::new(DEFAULT_DEBOUNCE_NS),
@@ -140,6 +153,7 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
             ipc_axis_offsets: [[0; ABS_COUNT]; 4],
             ipc_axis_deadlines: Vec::new(),
             fd_generation: 0,
+            next_instance_id: 1,
         }
     }
 
@@ -252,8 +266,32 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
         self.install_compiled_profile(next_profile)
     }
 
+    /// Detaches a physical device slot immediately (e.g. on `ENODEV`, `EPOLLERR`,
+    /// or `EPOLLHUP`), clearing all held outputs from that device and advancing
+    /// `fd_generation` so `epoll` removes the dead FD.
+    pub fn detach_device(&mut self, device_idx: usize) {
+        if self
+            .physical_devices
+            .get(device_idx)
+            .and_then(|s| s.as_ref())
+            .is_none()
+        {
+            return;
+        }
+        self.out_buf.clear();
+        self.active_profile
+            .reset_device(device_idx, &mut self.out_buf, &mut self.observer);
+        let _ = self.flush_out_buf();
+        self.physical_devices[device_idx] = None;
+        self.fd_generation = self.fd_generation.wrapping_add(1);
+    }
+
     /// Installs an already-compiled profile, performing output clearing, V-Device
     /// diffing, and physical device re-attachment.
+    ///
+    /// Transactionally creates new virtual devices before tearing down active
+    /// physical device slots so a `create_uinput` failure can never leave
+    /// `physical_devices.len()` out of sync with `active_profile.devices().len()`.
     pub(crate) fn install_compiled_profile(
         &mut self,
         next_profile: CompiledProfile,
@@ -261,14 +299,10 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
         // 1. Clear all held virtual outputs on currently active virtual devices.
         self.clear_all_outputs();
 
-        // 2. Close all active physical FDs (releases EVIOCGRAB automatically).
-        if !self.physical_devices.is_empty() {
-            self.physical_devices.clear();
-            self.fd_generation = self.fd_generation.wrapping_add(1);
-        }
-
-        // 3. Diff active vs. desired virtual devices (including FF capability changes).
+        // 2. Stage newly enabled V-Devices first so an early creation failure leaves
+        //    existing virtual devices, physical devices, and active_profile intact.
         let profile_has_ff = next_profile.has_ff_target();
+        let mut staged_new: [Option<B::Uinput>; 4] = [None, None, None, None];
         for kind in ALL_VDEVICES {
             let want = next_profile.virtual_devices.is_enabled(kind);
             let want_ff = profile_has_ff
@@ -277,33 +311,57 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
                     VirtualDeviceKind::VJoystick | VirtualDeviceKind::VGamepad
                 );
             let ff_effects_max = if want_ff { DEFAULT_FF_EFFECTS_MAX } else { 0 };
-            let slot = &mut self.virtual_devices[kind as usize];
-            match (want, slot.as_ref()) {
-                (true, None) => {
-                    let dev = self
-                        .backend
-                        .create_uinput(kind, ff_effects_max)
-                        .map_err(|e| format!("failed to create {kind:?}: {e}"))?;
-                    *slot = Some(dev);
-                }
+            if want && self.virtual_devices[kind as usize].is_none() {
+                let dev = self
+                    .backend
+                    .create_uinput(kind, ff_effects_max)
+                    .map_err(|e| format!("failed to create {kind:?}: {e}"))?;
+                staged_new[kind as usize] = Some(dev);
+            }
+        }
+
+        // 3. Apply V-Device diff (including FF capability recreates and removals).
+        for kind in ALL_VDEVICES {
+            let idx = kind as usize;
+            let want = next_profile.virtual_devices.is_enabled(kind);
+            let want_ff = profile_has_ff
+                && matches!(
+                    kind,
+                    VirtualDeviceKind::VJoystick | VirtualDeviceKind::VGamepad
+                );
+            let ff_effects_max = if want_ff { DEFAULT_FF_EFFECTS_MAX } else { 0 };
+            if let Some(dev) = staged_new[idx].take() {
+                self.virtual_devices[idx] = Some(dev);
+                self.vdev_instance_ids[idx] = self.alloc_instance_id();
+                continue;
+            }
+            match (want, self.virtual_devices[idx].as_ref()) {
                 (true, Some(existing)) if existing.ff_enabled() != want_ff => {
-                    *slot = None;
+                    self.virtual_devices[idx] = None;
+                    self.vdev_instance_ids[idx] = 0;
                     let dev = self
                         .backend
                         .create_uinput(kind, ff_effects_max)
                         .map_err(|e| format!("failed to create {kind:?}: {e}"))?;
-                    *slot = Some(dev);
+                    self.virtual_devices[idx] = Some(dev);
+                    self.vdev_instance_ids[idx] = self.alloc_instance_id();
                 }
                 (false, Some(_)) => {
-                    *slot = None;
+                    self.virtual_devices[idx] = None;
+                    self.vdev_instance_ids[idx] = 0;
                 }
-                (true, Some(_)) | (false, None) => {
+                (true, Some(_)) | (false, None) | (true, None) => {
                     // Unchanged: keep existing uinput FD open and undisturbed!
                 }
             }
         }
 
-        // 4. Swap in new compiled profile and attach matching physical devices.
+        // 4. Close old physical FDs (releasing EVIOCGRAB automatically), swap in new
+        //    compiled profile, and attach matching physical devices.
+        if !self.physical_devices.is_empty() {
+            self.physical_devices.clear();
+            self.fd_generation = self.fd_generation.wrapping_add(1);
+        }
         let dev_count = next_profile.devices().len();
         self.active_profile = next_profile;
         self.physical_devices = (0..dev_count).map(|_| None).collect();
@@ -381,10 +439,14 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
     ) -> io::Result<()> {
         loop {
             let (read_count, released) = match self.physical_devices.get_mut(device_idx) {
-                Some(Some(active)) => {
-                    let n = active.source.read_events(&mut self.event_buf)?;
-                    (n, active.released_by_user)
-                }
+                Some(Some(active)) => match active.source.read_events(&mut self.event_buf) {
+                    Ok(n) => (n, active.released_by_user),
+                    Err(e) if e.raw_os_error() == Some(libc::ENODEV) => {
+                        self.detach_device(device_idx);
+                        return Ok(());
+                    }
+                    Err(e) => return Err(e),
+                },
                 _ => return Ok(()),
             };
             if read_count == 0 {
@@ -488,14 +550,16 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
         earliest
     }
 
-    /// Returns the raw FDs of active FF-enabled virtual devices and the active
-    /// (connected and not user-released) physical `ff_target` device, if any.
-    pub fn ff_routing_fds(&self) -> (Vec<(VirtualDeviceKind, RawFd)>, Option<RawFd>) {
+    /// Returns an identity key for the active FF routes so the daemon loop only
+    /// resets/updates `cpit-ff` when the FF-enabled V-Devices or physical `ff_target`
+    /// actually change.
+    pub fn ff_routing_key(&self) -> FfRouteKey {
         let mut vdevs = Vec::new();
         for kind in ALL_VDEVICES {
-            if let Some(ref dev) = self.virtual_devices[kind as usize] {
+            let idx = kind as usize;
+            if let Some(ref dev) = self.virtual_devices[idx] {
                 if dev.ff_enabled() {
-                    vdevs.push((kind, dev.raw_fd()));
+                    vdevs.push((kind, dev.raw_fd(), self.vdev_instance_ids[idx]));
                 }
             }
         }
@@ -507,8 +571,17 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
                     .get(idx)
                     .and_then(|slot| slot.as_ref())
                     .filter(|active| !active.released_by_user)
-                    .map(|active| active.source.raw_fd())
+                    .map(|active| (active.source.raw_fd(), active.instance_id))
             });
+        FfRouteKey { vdevs, phys }
+    }
+
+    /// Returns the raw FDs of active FF-enabled virtual devices and the active
+    /// (connected and not user-released) physical `ff_target` device, if any.
+    pub fn ff_routing_fds(&self) -> (Vec<(VirtualDeviceKind, RawFd)>, Option<RawFd>) {
+        let key = self.ff_routing_key();
+        let vdevs = key.vdevs.into_iter().map(|(k, fd, _)| (k, fd)).collect();
+        let phys = key.phys.map(|(fd, _)| fd);
         (vdevs, phys)
     }
 
@@ -863,6 +936,13 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
         }
     }
 
+    #[inline]
+    fn alloc_instance_id(&mut self) -> u64 {
+        let id = self.next_instance_id;
+        self.next_instance_id = self.next_instance_id.wrapping_add(1).max(1);
+        id
+    }
+
     fn attach_matching_devices(&mut self) {
         let mut attached_any = false;
         let dev_count = self.active_profile.devices().len();
@@ -897,9 +977,11 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
                             .apply_runtime_absinfo(axis_code, min, max);
                     }
                 }
+                let instance_id = self.alloc_instance_id();
                 self.physical_devices[idx] = Some(ActivePhysicalDevice {
                     source,
                     released_by_user: false,
+                    instance_id,
                 });
                 attached_any = true;
             }

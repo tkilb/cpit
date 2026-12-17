@@ -123,20 +123,35 @@ impl IpcServer {
     /// Accepts one pending client connection, reads its request, and returns
     /// `(stream, request)` so the daemon can reply via `reply()`.
     ///
-    /// Returns `Ok(None)` if no client is waiting (`WouldBlock`).
+    /// Per-client read/timeout/malformed-frame errors are logged and skipped so
+    /// a buggy or abruptly disconnected client can never crash the daemon.
+    /// Returns `Ok(None)` if no valid client request is waiting (`WouldBlock`).
     pub fn accept_request(&self) -> io::Result<Option<(UnixStream, IpcRequest)>> {
-        match self.listener.accept() {
-            Ok((mut stream, _addr)) => {
-                // Use a short blocking read/write timeout per short-lived CLI request
-                // so a stalled peer can never block the daemon's event loop.
-                stream.set_nonblocking(false)?;
-                stream.set_read_timeout(Some(Duration::from_millis(250)))?;
-                stream.set_write_timeout(Some(Duration::from_millis(250)))?;
-                let req: IpcRequest = read_frame(&mut stream)?;
-                Ok(Some((stream, req)))
+        loop {
+            match self.listener.accept() {
+                Ok((mut stream, _addr)) => {
+                    // Use a short blocking read/write timeout per short-lived CLI request
+                    // so a stalled peer can never block the daemon's event loop.
+                    if let Err(e) = stream
+                        .set_nonblocking(false)
+                        .and_then(|()| stream.set_read_timeout(Some(Duration::from_millis(250))))
+                        .and_then(|()| stream.set_write_timeout(Some(Duration::from_millis(250))))
+                    {
+                        eprintln!("[cpit] IPC client socket setup failed: {e}");
+                        continue;
+                    }
+                    match read_frame(&mut stream) {
+                        Ok(req) => return Ok(Some((stream, req))),
+                        Err(e) => {
+                            eprintln!("[cpit] ignoring malformed or stalled IPC client: {e}");
+                            continue;
+                        }
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(None),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
             }
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => Ok(None),
-            Err(e) => Err(e),
         }
     }
 

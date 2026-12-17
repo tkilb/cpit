@@ -495,11 +495,19 @@ fn run_ff_worker(wake_fd: OwnedFd, rx: mpsc::Receiver<FfCommand>) {
             continue;
         }
 
+        let mut dead_indices: Vec<usize> = Vec::new();
         for (idx, (kind, fd)) in vdevs.iter().enumerate() {
             let revents = pollfds[idx + 1].revents;
+            if (revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL)) != 0 {
+                dead_indices.push(idx);
+                continue;
+            }
             if (revents & libc::POLLIN) != 0 {
                 drain_uinput_ff_events(*kind, fd.as_raw_fd(), &mut router);
             }
+        }
+        for idx in dead_indices.into_iter().rev() {
+            vdevs.remove(idx);
         }
     }
 

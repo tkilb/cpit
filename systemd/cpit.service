@@ -5,6 +5,7 @@ After=graphical-session.target
 [Service]
 Type=simple
 ExecStart=/usr/bin/env cpit daemon
+KillSignal=SIGTERM
 Restart=on-failure
 RestartSec=2
 
