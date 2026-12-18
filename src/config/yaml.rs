@@ -9,8 +9,9 @@ use serde::Deserialize;
 
 use crate::compiler::MAX_LAYERS;
 use crate::config::ir::{
-    AxisCalibrationIr, DeviceConfigIr, DeviceMatchIr, DeviceOverrideIr, InputSourceIr, MappingIr,
-    PlaceholderIr, PlaceholderSourceIr, ProfileConfigIr, TranslatorSpec,
+    parse_led_target, AxisCalibrationIr, DeviceConfigIr, DeviceMatchIr, DeviceOverrideIr,
+    InputSourceIr, LedBindingIr, LedSourceIr, MappingIr, PlaceholderIr, PlaceholderSourceIr,
+    ProfileConfigIr, TranslatorSpec,
 };
 use crate::config::validate::ConfigError;
 use crate::event_codes::{
@@ -116,7 +117,21 @@ struct RawProfileYaml {
     #[serde(default)]
     companions: Vec<Vec<String>>,
     #[serde(default)]
+    leds: Vec<RawLedBinding>,
+    #[serde(default)]
     maps: Vec<RawMapEntry>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawLedBinding {
+    target: String,
+    value: Option<u32>,
+    layer: Option<String>,
+    toggle: Option<String>,
+    signal: Option<String>,
+    on: Option<u32>,
+    off: Option<u32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -471,7 +486,95 @@ pub fn load_profile_from_str(
         )?;
     }
 
+    // Lower each entry in `leds:`.
+    let mut seen_led_targets: BTreeSet<(String, String)> = BTreeSet::new();
+    for (idx, led) in raw.leds.into_iter().enumerate() {
+        let binding = lower_led_binding(name, idx, led, devices)?;
+        let key = (binding.device_id.clone(), binding.led_name.clone());
+        if !seen_led_targets.insert(key) {
+            return Err(ConfigError::Validation(format!(
+                "profile '{name}': duplicate LED binding for '{}.{}'",
+                binding.device_id, binding.led_name
+            )));
+        }
+        profile.leds.push(binding);
+    }
+
     Ok(profile)
+}
+
+fn lower_led_binding(
+    profile_name: &str,
+    idx: usize,
+    raw: RawLedBinding,
+    devices: &BTreeMap<String, DeviceConfigIr>,
+) -> Result<LedBindingIr, ConfigError> {
+    let (dev_id, led_name) = parse_led_target(&raw.target).map_err(|msg| {
+        ConfigError::Validation(format!("profile '{profile_name}' leds[{idx}]: {msg}"))
+    })?;
+    if !devices.contains_key(dev_id) {
+        return Err(ConfigError::Validation(format!(
+            "profile '{profile_name}' leds[{idx}]: unknown device '{dev_id}'"
+        )));
+    }
+
+    let source_count = usize::from(raw.value.is_some())
+        + usize::from(raw.layer.is_some())
+        + usize::from(raw.toggle.is_some())
+        + usize::from(raw.signal.is_some());
+    if source_count != 1 {
+        return Err(ConfigError::Validation(format!(
+            "profile '{profile_name}' leds[{idx}] ('{}'): specify exactly one of 'value', 'layer', 'toggle', or 'signal'",
+            raw.target
+        )));
+    }
+
+    let source = if let Some(val) = raw.value {
+        if raw.on.is_some() || raw.off.is_some() {
+            return Err(ConfigError::Validation(format!(
+                "profile '{profile_name}' leds[{idx}] ('{}'): 'on'/'off' cannot be combined with static 'value'",
+                raw.target
+            )));
+        }
+        LedSourceIr::Static(val)
+    } else if let Some(layer) = raw.layer {
+        let trimmed = layer.trim();
+        if trimmed.is_empty() {
+            return Err(ConfigError::Validation(format!(
+                "profile '{profile_name}' leds[{idx}] ('{}'): layer name must not be empty",
+                raw.target
+            )));
+        }
+        LedSourceIr::Layer(trimmed.to_string())
+    } else if let Some(toggle) = raw.toggle {
+        let trimmed = toggle.trim();
+        if trimmed.is_empty() {
+            return Err(ConfigError::Validation(format!(
+                "profile '{profile_name}' leds[{idx}] ('{}'): toggle name must not be empty",
+                raw.target
+            )));
+        }
+        LedSourceIr::Toggle(trimmed.to_string())
+    } else if let Some(signal) = raw.signal {
+        let trimmed = signal.trim();
+        if trimmed.is_empty() {
+            return Err(ConfigError::Validation(format!(
+                "profile '{profile_name}' leds[{idx}] ('{}'): signal name must not be empty",
+                raw.target
+            )));
+        }
+        LedSourceIr::Signal(trimmed.to_string())
+    } else {
+        unreachable!("source_count == 1");
+    };
+
+    Ok(LedBindingIr {
+        device_id: dev_id.to_string(),
+        led_name: led_name.to_string(),
+        source,
+        on_value: raw.on,
+        off_value: raw.off,
+    })
 }
 
 // ---------------------------------------------------------------------------

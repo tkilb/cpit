@@ -23,6 +23,9 @@ pub const DEFAULT_IPC_AXIS_TTL_MS: u32 = 250;
 /// Maximum allowed deadman TTL (milliseconds) for `IpcRequest::AxisOffset`.
 pub const MAX_IPC_AXIS_TTL_MS: u32 = 5_000;
 
+/// Maximum allowed override TTL (milliseconds) for `IpcRequest::LedSet` (1 hour).
+pub const MAX_IPC_LED_TTL_MS: u32 = 3_600_000;
+
 const fn default_tap_ms() -> u32 {
     DEFAULT_IPC_TAP_MS
 }
@@ -70,6 +73,25 @@ pub enum IpcRequest {
     /// (excluding any active `AxisOffset`).
     GetAxis {
         target: String,
+    },
+    /// Sets a physical device `sysfs` LED brightness (`<device_id>.<led_name>`), overriding
+    /// any declarative YAML binding until cleared, expired, or profile exit.
+    LedSet {
+        target: String,
+        value: u32,
+        /// Optional override timeout in milliseconds (`1..=3_600_000`); `None` holds until cleared or profile exit.
+        #[serde(default)]
+        ttl_ms: Option<u32>,
+    },
+    /// Releases a companion IPC override on a physical device `sysfs` LED, restoring its
+    /// declarative YAML binding (or `0` if unbound).
+    LedClear {
+        target: String,
+    },
+    /// Lists discovered `sysfs` LEDs across all (or one named) connected physical devices.
+    LedList {
+        #[serde(default)]
+        device: Option<String>,
     },
     Watch,
     Stop,
@@ -148,6 +170,17 @@ impl Default for TelemetrySnapshot {
     }
 }
 
+/// Per-LED summary returned by `IpcResponse::Leds` (`cpit led list`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LedInfoEntry {
+    pub device: String,
+    pub led: String,
+    pub target: String,
+    pub max_brightness: u32,
+    pub current_value: Option<u32>,
+    pub overridden: bool,
+}
+
 /// Response sent from `cpit daemon` back to a CLI or companion client.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
@@ -167,6 +200,9 @@ pub enum IpcResponse {
     Profiles {
         active_profile: String,
         profiles: Vec<String>,
+    },
+    Leds {
+        leds: Vec<LedInfoEntry>,
     },
     Error {
         message: String,

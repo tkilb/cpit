@@ -2,11 +2,13 @@
 //! diffing, physical device lifecycle (`grab`/`release`/hotplug), and hot-path
 //! event routing with zero locks and zero heap allocations.
 
+use std::collections::BTreeMap;
 use std::io;
 use std::os::fd::RawFd;
 use std::path::{Path, PathBuf};
 
 use crate::compiler::CompiledProfile;
+use crate::config::ir::LedBindingIr;
 use crate::config::validate::ConfigError;
 use crate::config::yaml::parse_target_str;
 use crate::config::ConfigSet;
@@ -624,6 +626,31 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
         (vdevs, phys)
     }
 
+    /// Returns the `/dev/input/eventN` path for every configured device currently
+    /// connected in `known_hardware`, regardless of active profile or grab state.
+    pub fn connected_device_paths(&self) -> BTreeMap<String, PathBuf> {
+        let mut out = BTreeMap::new();
+        for dev_cfg in self.config.devices() {
+            if let Some(hw) = self
+                .known_hardware
+                .iter()
+                .find(|info| info.matches(&dev_cfg.matcher))
+            {
+                out.insert(dev_cfg.id.clone(), hw.path.clone());
+            }
+        }
+        out
+    }
+
+    /// Returns the declarative LED bindings for the currently active profile
+    /// (empty when in `idle`).
+    pub fn active_led_bindings(&self) -> Vec<LedBindingIr> {
+        self.config
+            .profile(&self.active_profile.name)
+            .map(|p| p.leds.clone())
+            .unwrap_or_default()
+    }
+
     /// Builds a `DaemonStatus` snapshot for `cpit status`.
     pub fn status(&self) -> DaemonStatus {
         let mut virtual_devices = Vec::new();
@@ -735,6 +762,11 @@ impl<B: DaemonBackend, O: StateObserver> DaemonState<B, O> {
             IpcRequest::GetAxis { target } => match self.get_axis_base(&target) {
                 Ok(value) => IpcResponse::AxisValue { value },
                 Err(message) => IpcResponse::Error { message },
+            },
+            IpcRequest::LedSet { .. }
+            | IpcRequest::LedClear { .. }
+            | IpcRequest::LedList { .. } => IpcResponse::Error {
+                message: "LED control requires a live daemon LED worker".into(),
             },
             IpcRequest::Watch => IpcResponse::Error {
                 message: "watch streaming requires a live daemon socket".into(),

@@ -60,6 +60,9 @@ Discover all configured profiles and the currently active profile (note: `"idle"
 | `{"cmd": "tap", "target": "key:KEY_V", "duration_ms": 50}` | `{"status": "ok", "message": null}` | Pulses a discrete `EV_KEY` target (`key:*`, `joy_btn:*`, `gamepad_btn:*`, `mouse_btn:*`) via `timerfd` (`1..=5000` ms, default 50) |
 | `{"cmd": "hold", "target": "key:KEY_X", "active": true}` | `{"status": "ok", "message": null}` | Press-holds (`true`) or releases (`false`) a discrete `EV_KEY` target; auto-cleared on profile switch, `release`, or `stop` |
 | `{"cmd": "axis_offset", "target": "joy_axis:ABS_Y", "offset": 0.05, "ttl_ms": 250}` | `{"status": "ok", "message": null}` | Adds a signed normalized offset (`-1.0..=1.0`) onto a virtual `EV_ABS` axis (blended additively with live physical stick input, clamped to `[-32767, 32767]`) with a deadman TTL (`0` clears immediately, `1..=5000` ms, default 250); auto-cleared on expiry, profile switch, `release`, or `stop` |
+| `{"cmd": "led_set", "target": "orion2.a-a", "value": 1, "ttl_ms": null}` | `{"status": "ok", "message": null}` | Sets a physical device `sysfs` LED brightness (clamped to `max_brightness`), overriding any YAML `leds:` binding until cleared, optional TTL (`1..=3600000` ms) expiry, or profile exit |
+| `{"cmd": "led_clear", "target": "orion2.a-a"}` | `{"status": "ok", "message": null}` | Releases a companion LED override and restores its YAML `leds:` binding (or `0` if unbound) |
+| `{"cmd": "led_list", "device": null}` | `{"status": "leds", "leds": [...]}` | Lists discovered `sysfs` LEDs (`device`, `led`, `target`, `max_brightness`, `current_value`, `overridden`) across all (or one named) connected configured devices |
 | `{"cmd": "stop"}` | `{"status": "ok", "message": "stopping daemon"}` | Cleanly reverts to `idle` and exits daemon |
 
 Errors always return:

@@ -65,6 +65,15 @@ devices:
 companions:
   - ["cpit-hud", "run", "--config", "~/.config/cpit-hud/sim.yaml"]
 
+# Optional off-hot-path sysfs LED bindings for matched physical devices
+leds:
+  - target: orion2.a-a
+    toggle: "Master Mode A/A"
+  - target: orion2.a-g
+    layer: ag
+  - target: orion2.backlight
+    value: 180
+
 # Unified list of input -> output mappings (block or inline flow style)
 maps:
   - name: Primary Fire
@@ -159,7 +168,26 @@ See [Deadzones & Response Curves](deadzones-and-curves.md) for practical tuning 
 
 ---
 
-## 6. Compile-Time Validation Rules (`cpit check`)
+## 6. Device LED Bindings (`leds:`)
+
+Profiles can declaratively drive Linux `sysfs` LEDs on any matched physical `evdev` device (completely off the hot path via `cpit-led`). Targets use `<device_id>.<led_name>`, where `<led_name>` is the `sysfs` suffix after `::` (discoverable via `cpit led list`).
+
+| Field    | Required          | Description                                                                                             |
+| :------- | :---------------- | :------------------------------------------------------------------------------------------------------ |
+| `target` | Yes               | `<device_id>.<led_name>` (e.g. `orion2.a-a`, `orion2.backlight`). Must be unique per profile.           |
+| `value`  | One of 4 sources  | Static brightness integer (`0..=max_brightness`, clamped) while the profile is active.                  |
+| `layer`  | One of 4 sources  | Active when the named modifier layer is active.                                                         |
+| `toggle` | One of 4 sources  | Active when the named latching toggle is active.                                                        |
+| `signal` | One of 4 sources  | Active while the named edge-triggered signal is active.                                                 |
+| `on`     | No (non-static)   | Brightness when active (defaults to the LED's `max_brightness`). Cannot be combined with `value`.       |
+| `off`    | No (non-static)   | Brightness when inactive (defaults to `0`). Cannot be combined with `value`.                            |
+
+- **Cleanup**: Every LED modified by a profile (or companion IPC) resets to `0` on profile switch, `idle`, or `stop`; untouched LEDs are left alone.
+- **Permissions**: Linux `/sys/class/leds/.../brightness` nodes default to `root:root 0644`. Add a `udev` rule granting `uaccess` or `input`-group write access so `cpit` can write to them unprivileged; if permissions are missing, CPit logs a one-time warning and continues running normally.
+
+---
+
+## 7. Compile-Time Validation Rules (`cpit check`)
 
 When you run `cpit check` (or save a file during live hot-reload), CPit validates:
 

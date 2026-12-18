@@ -21,8 +21,9 @@ use crate::io::timer::{LinuxTimerFd, MonotonicClock};
 use crate::io::traits::{Clock, ConfigWatcher, EvdevSource, HotplugMonitor, Timer};
 use crate::io::udev::LinuxHotplugMonitor;
 use crate::io::watcher::LinuxConfigWatcher;
+use crate::led::{spawn_led_worker, LedController};
 use crate::protocol::IpcRequest;
-use crate::telemetry::{spawn_telemetry, TelemetryObserver};
+use crate::telemetry::{spawn_telemetry_with_leds, TelemetryObserver};
 use crate::types::TimestampNs;
 
 const TOKEN_IPC: u64 = 1;
@@ -195,7 +196,9 @@ pub fn run_daemon_with_state(
     let initial_config = ConfigSet::load_from_dir(config_dir)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
 
-    let (observer, telemetry) = spawn_telemetry(state_path.map(Path::to_path_buf))?;
+    let led = spawn_led_worker()?;
+    let (observer, telemetry) =
+        spawn_telemetry_with_leds(state_path.map(Path::to_path_buf), Some(led.state_sender()))?;
     let ff = spawn_ff_worker()?;
     let backend = LinuxBackend::new(config_dir);
     let mut state = DaemonState::new(backend, initial_config, observer);
@@ -204,6 +207,7 @@ pub fn run_daemon_with_state(
         state.sync_hardware(hw);
     }
     telemetry.sync_status(state.status());
+    sync_led_state(&state, &led, true);
     let mut last_ff_key = FfRouteKey::default();
     sync_ff_routes_if_changed(&state, &ff, &mut last_ff_key);
 
@@ -255,6 +259,28 @@ pub fn run_daemon_with_state(
                             telemetry.add_watcher(stream);
                             continue;
                         }
+                        match req {
+                            IpcRequest::LedSet {
+                                target,
+                                value,
+                                ttl_ms,
+                            } => {
+                                let resp = led.set_override(target, value, ttl_ms);
+                                let _ = IpcServer::reply(&mut stream, &resp);
+                                continue;
+                            }
+                            IpcRequest::LedClear { target } => {
+                                let resp = led.clear_override(target);
+                                let _ = IpcServer::reply(&mut stream, &resp);
+                                continue;
+                            }
+                            IpcRequest::LedList { device } => {
+                                let resp = led.list_leds(device);
+                                let _ = IpcServer::reply(&mut stream, &resp);
+                                continue;
+                            }
+                            _ => {}
+                        }
                         let should_sync =
                             matches!(req, IpcRequest::SwitchProfile { .. } | IpcRequest::Reload);
                         let should_sync_ff = matches!(
@@ -269,6 +295,7 @@ pub fn run_daemon_with_state(
                         let _ = IpcServer::reply(&mut stream, &resp);
                         if should_sync {
                             telemetry.sync_status(state.status());
+                            sync_led_state(&state, &led, true);
                         }
                         if should_sync_ff {
                             sync_ff_routes_if_changed(&state, &ff, &mut last_ff_key);
@@ -288,6 +315,7 @@ pub fn run_daemon_with_state(
                         }
                         if any {
                             telemetry.sync_status(state.status());
+                            sync_led_state(&state, &led, false);
                             sync_ff_routes_if_changed(&state, &ff, &mut last_ff_key);
                         }
                     }
@@ -299,6 +327,7 @@ pub fn run_daemon_with_state(
                         match reload_res {
                             Ok(()) => {
                                 telemetry.sync_status(state.status());
+                                sync_led_state(&state, &led, true);
                                 sync_ff_routes_if_changed(&state, &ff, &mut last_ff_key);
                                 if let Some(banner) = state.format_todo_banner() {
                                     eprint!("{banner}");
@@ -330,6 +359,7 @@ pub fn run_daemon_with_state(
                     }
                     if state.fd_generation() != fd_gen_before {
                         telemetry.sync_status(state.status());
+                        sync_led_state(&state, &led, false);
                         sync_ff_routes_if_changed(&state, &ff, &mut last_ff_key);
                     }
                 }
@@ -340,7 +370,21 @@ pub fn run_daemon_with_state(
 
     ff.shutdown();
     telemetry.shutdown();
+    led.shutdown();
     Ok(())
+}
+
+fn sync_led_state(
+    state: &DaemonState<LinuxBackend, TelemetryObserver>,
+    led: &LedController,
+    force_reset: bool,
+) {
+    led.sync_state(
+        state.active_profile().name.clone(),
+        state.active_led_bindings(),
+        state.connected_device_paths(),
+        force_reset,
+    );
 }
 
 fn sync_ff_routes_if_changed(

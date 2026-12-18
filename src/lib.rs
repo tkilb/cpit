@@ -5,6 +5,7 @@ pub mod daemon;
 pub mod event_codes;
 pub mod ff;
 pub mod io;
+pub mod led;
 pub mod protocol;
 pub mod telemetry;
 pub mod translators;

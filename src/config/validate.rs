@@ -96,6 +96,22 @@ pub fn validate_config_set(
             }
         }
 
+        let mut seen_led_targets = BTreeSet::new();
+        for led in &profile.leds {
+            if !seen_devices.contains(led.device_id.as_str()) {
+                return Err(ConfigError::Validation(format!(
+                    "profile '{name}': LED binding references unknown device '{}'",
+                    led.device_id
+                )));
+            }
+            if !seen_led_targets.insert((led.device_id.as_str(), led.led_name.as_str())) {
+                return Err(ConfigError::Validation(format!(
+                    "profile '{name}': duplicate LED binding for '{}.{}'",
+                    led.device_id, led.led_name
+                )));
+            }
+        }
+
         for &app_id in &profile.steam_app_ids {
             if let Some(existing) = steam_app_index.insert(app_id, name.clone()) {
                 return Err(ConfigError::Validation(format!(

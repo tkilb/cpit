@@ -50,6 +50,30 @@ pub enum HoldState {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum LedCommands {
+    /// Set a physical device sysfs LED brightness (overrides YAML bindings until cleared or profile exit).
+    Set {
+        /// LED target in `<device_id>.<led_name>` format (e.g. `orion2.a-a`, `orion2.backlight`).
+        target: String,
+        /// Brightness integer (`0..=max_brightness`, clamped to device maximum).
+        value: u32,
+        /// Optional override timeout in milliseconds (`1..=3600000`).
+        #[arg(long)]
+        ttl_ms: Option<u32>,
+    },
+    /// Clear a companion override on an LED, restoring its YAML binding (or `0` if unbound).
+    Clear {
+        /// LED target in `<device_id>.<led_name>` format (e.g. `orion2.a-a`).
+        target: String,
+    },
+    /// List discovered sysfs LEDs on all (or one named) connected physical devices.
+    List {
+        /// Optional configured device ID filter (e.g. `orion2`).
+        device: Option<String>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 pub enum Commands {
     /// Start the single-instance CPit daemon.
     Daemon,
@@ -112,6 +136,12 @@ pub enum Commands {
         /// Deadman timeout in milliseconds (`0` clears immediately, `1..=5000`).
         #[arg(long, default_value_t = 250)]
         ttl_ms: u32,
+    },
+
+    /// Control or inspect physical device sysfs LEDs (`set`, `clear`, `list`).
+    Led {
+        #[command(subcommand)]
+        action: LedCommands,
     },
 
     /// Show daemon status, active profile, virtual devices, physical device states, and pending TODOs.
@@ -231,6 +261,59 @@ pub fn execute(cli: Cli) -> i32 {
                 ttl_ms,
             },
         ),
+        Commands::Led { action } => match action {
+            LedCommands::Set {
+                target,
+                value,
+                ttl_ms,
+            } => send_simple(
+                &socket_path,
+                &IpcRequest::LedSet {
+                    target,
+                    value,
+                    ttl_ms,
+                },
+            ),
+            LedCommands::Clear { target } => {
+                send_simple(&socket_path, &IpcRequest::LedClear { target })
+            }
+            LedCommands::List { device } => {
+                match IpcClient::send(&socket_path, &IpcRequest::LedList { device }) {
+                    Ok(IpcResponse::Leds { leds }) => {
+                        if leds.is_empty() {
+                            println!("No sysfs LEDs discovered on connected configured devices.");
+                        } else {
+                            for entry in leds {
+                                let cur = entry
+                                    .current_value
+                                    .map_or_else(|| "-".to_string(), |v| v.to_string());
+                                let ov = if entry.overridden { " [override]" } else { "" };
+                                println!(
+                                    "{:<24} max={:<4} cur={}{}",
+                                    entry.target, entry.max_brightness, cur, ov
+                                );
+                            }
+                        }
+                        0
+                    }
+                    Ok(IpcResponse::Error { message }) => {
+                        eprintln!("[cpit] error: {message}");
+                        1
+                    }
+                    Ok(other) => {
+                        eprintln!("[cpit] unexpected response: {other:?}");
+                        1
+                    }
+                    Err(e) => {
+                        eprintln!(
+                            "[cpit] daemon not reachable ({}): {e}",
+                            socket_path.display()
+                        );
+                        1
+                    }
+                }
+            }
+        },
         Commands::Status => match IpcClient::send(&socket_path, &IpcRequest::Status) {
             Ok(IpcResponse::Status(status)) => {
                 print!("{}", format_status(&status));

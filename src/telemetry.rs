@@ -25,6 +25,7 @@ use std::sync::{mpsc, Arc};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use crate::led::LedStateSender;
 use crate::protocol::{
     write_frame, DaemonStatus, PhysicalDeviceState, TelemetryEvent, TelemetrySnapshot,
 };
@@ -307,6 +308,15 @@ impl Drop for TelemetryController {
 pub fn spawn_telemetry(
     state_path: Option<PathBuf>,
 ) -> io::Result<(TelemetryObserver, TelemetryController)> {
+    spawn_telemetry_with_leds(state_path, None)
+}
+
+/// Spawns the background telemetry worker thread, optionally forwarding discrete
+/// `layer`, `toggle`, and `signal` transitions to the off-hot-path LED worker.
+pub fn spawn_telemetry_with_leds(
+    state_path: Option<PathBuf>,
+    led_tx: Option<LedStateSender>,
+) -> io::Result<(TelemetryObserver, TelemetryController)> {
     let transport = Arc::new(SharedTransport::new()?);
     let (ctrl_tx, ctrl_rx) = mpsc::channel();
 
@@ -314,7 +324,7 @@ pub fn spawn_telemetry(
     let handle = thread::Builder::new()
         .name("cpit-telemetry".to_string())
         .spawn(move || {
-            run_worker(worker_transport, ctrl_rx, state_path);
+            run_worker(worker_transport, ctrl_rx, state_path, led_tx);
         })?;
 
     let observer = TelemetryObserver {
@@ -332,6 +342,7 @@ fn run_worker(
     transport: Arc<SharedTransport>,
     ctrl_rx: mpsc::Receiver<ControlMsg>,
     state_path: Option<PathBuf>,
+    led_tx: Option<LedStateSender>,
 ) {
     let mut snapshot = TelemetrySnapshot::default();
     let mut watchers: Vec<UnixStream> = Vec::new();
@@ -346,6 +357,14 @@ fn run_worker(
 
         // 1. Drain all hot-path ring events first so transitions are applied in order.
         while let Some(msg) = transport.ring.pop() {
+            if let Some(ref tx) = led_tx {
+                match msg {
+                    RingMsg::Layer { name, active } => tx.on_layer_changed(name.as_str(), active),
+                    RingMsg::Toggle { name, active } => tx.on_toggle_changed(name.as_str(), active),
+                    RingMsg::Signal { name, active } => tx.on_signal(name.as_str(), active),
+                    RingMsg::Profile { .. } | RingMsg::DeviceGrab { .. } => {}
+                }
+            }
             if apply_ring_msg(&mut snapshot, msg) {
                 publish(&state_path, &snapshot, &mut watchers);
             }

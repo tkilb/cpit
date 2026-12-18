@@ -235,6 +235,57 @@ impl PlaceholderIr {
     }
 }
 
+/// Source driving a declarative `sysfs` LED binding in a profile.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LedSourceIr {
+    /// Constant brightness while the profile is active.
+    Static(u32),
+    /// Active when the named modifier layer is active.
+    Layer(String),
+    /// Active when the named latching toggle is active.
+    Toggle(String),
+    /// Active while the named edge-triggered signal is active.
+    Signal(String),
+}
+
+/// Declarative `sysfs` LED binding (`leds:` section in a profile YAML).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LedBindingIr {
+    /// Configured physical device ID (from `devices/<id>.yaml`).
+    pub device_id: String,
+    /// `sysfs` LED suffix after `::` (e.g. `"a-a"`, `"a-g"`, `"backlight"`).
+    pub led_name: String,
+    /// State source driving this LED.
+    pub source: LedSourceIr,
+    /// Brightness when active (`None` defaults to device `max_brightness`).
+    pub on_value: Option<u32>,
+    /// Brightness when inactive (`None` defaults to `0`).
+    pub off_value: Option<u32>,
+}
+
+/// Parses a `<device_id>.<led_name>` LED target string, rejecting empty segments
+/// or path traversal characters.
+pub fn parse_led_target(target: &str) -> Result<(&str, &str), String> {
+    let Some((dev_id, led_name)) = target.split_once('.') else {
+        return Err(format!(
+            "invalid LED target '{target}': expected '<device_id>.<led_name>'"
+        ));
+    };
+    let dev_id = dev_id.trim();
+    let led_name = led_name.trim();
+    if dev_id.is_empty() || led_name.is_empty() {
+        return Err(format!(
+            "invalid LED target '{target}': device_id and led_name must be non-empty"
+        ));
+    }
+    if led_name.contains('/') || led_name.contains('\\') || led_name.contains("..") {
+        return Err(format!(
+            "invalid LED name '{led_name}' in target '{target}': must not contain path separators"
+        ));
+    }
+    Ok((dev_id, led_name))
+}
+
 /// Profile configuration IR (`~/.config/cpit/profiles/<name>.yaml`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProfileConfigIr {
@@ -244,6 +295,8 @@ pub struct ProfileConfigIr {
     pub device_overrides: BTreeMap<String, DeviceOverrideIr>,
     /// Optional companion commands spawned by `cpit launch` while this profile is active.
     pub companions: Vec<Vec<String>>,
+    /// Declarative off-hot-path `sysfs` LED bindings for this profile.
+    pub leds: Vec<LedBindingIr>,
     pub mappings: Vec<MappingIr>,
     pub placeholders: Vec<PlaceholderIr>,
 }
@@ -256,6 +309,7 @@ impl ProfileConfigIr {
             virtual_devices: VirtualDevicesConfig::default(),
             device_overrides: BTreeMap::new(),
             companions: Vec::new(),
+            leds: Vec::new(),
             mappings: Vec::new(),
             placeholders: Vec::new(),
         }
