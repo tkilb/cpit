@@ -376,7 +376,7 @@ cpit launch --profile flight-sim -- fgfs
 - **Output Targets**: `key:KEY_*`, `mouse_btn:BTN_*`, `mouse_rel:REL_*`, `joy_btn:1..56` (or `joy_btn:BTN_*`), `joy_axis:<axis>` (`ABS_X/Y/Z/RX/RY/RZ/THROTTLE/RUDDER`, `ABS_HAT0X/Y`, `ABS_HAT1X/Y`), `gamepad_btn:A` (or `gamepad_btn:BTN_*`), `gamepad_axis:<axis>` (`ABS_X/Y/Z/RX/RY/RZ`, `ABS_HAT0X/Y`), `signal:<name>` (zero-alloc telemetry signal).
 - **Translators**:
   - Bare target string (shorthand `btn_to_btn` or `signal:<name>`)
-  - Button inputs: `btn_to_btn`, `btn_to_axis`, `btn_to_rel`, `toggle`, `pulse`, `multi`, `signal`, `chord`, `shift` / `layer`
+  - Button inputs: `btn_to_btn`, `btn_to_axis`, `btn_to_rel`, `toggle`, `pulse`, `double_tap`, `multi`, `signal`, `chord`, `shift` / `layer`
   - Axis inputs: `axis_to_axis`, `axis_to_btn` (`direction: positive | negative | both`), `axis_to_signal`, `axis_to_rel`, `pedal_to_btn`, `combined_axis` (`neg:` + `pos:`), `thumbstick` (`x:` + `y:`, radial deadzone + radial curve)
 - **Response Curves** (on `axis_to_axis`, `axis_to_rel`, `combined_axis`, `thumbstick`):
   - `curve: <gamma>` — exponent curve (`> 1.0` softens center, `< 1.0` sharpens center)

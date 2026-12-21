@@ -47,7 +47,7 @@ Over two years, however, the mismatch between MoltenGamepad's original design go
   - `CPit V-Keyboard`, `CPit V-Mouse`, `CPit V-Joystick` (8 DirectInput axes, 2 hats, 56 buttons), and `CPit V-Gamepad` (Xbox 360 / `xpad` mimic).
   - Unchanged virtual devices remain open across same-profile hot-reloads so running games never see a USB disconnect.
 - **First-Class Sim-Rig Translators & Curves**:
-  - `btn_to_btn`, `btn_to_axis`, `btn_to_rel`, `axis_to_axis`, `axis_to_btn`, `axis_to_rel`, `pedal_to_btn`, `combined_axis` (dual pedals → centered axis), `thumbstick` (radial deadzone + radial curve), `toggle`, `pulse`, `multi`, `chord`, `layer`/`shift` (up to 16 layers including on-the-fly curve switching), and zero-alloc `signal` / `axis_to_signal` hooks.
+  - `btn_to_btn`, `btn_to_axis`, `btn_to_rel`, `axis_to_axis`, `axis_to_btn`, `axis_to_rel`, `pedal_to_btn`, `combined_axis` (dual pedals → centered axis), `thumbstick` (radial deadzone + radial curve), `toggle`, `pulse`, `double_tap` (guard dangerous buttons), `multi`, `chord`, `layer`/`shift` (up to 16 layers including on-the-fly curve switching), and zero-alloc `signal` / `axis_to_signal` hooks.
   - Precompiled response curves: exponent/gamma LUT, cubic S-curve, and custom symmetric/asymmetric piecewise control points.
 - **Zero-Friction Steam & Companion Launcher (`cpit launch`)**:
   - Single launch option: `cpit launch -- %command%`.

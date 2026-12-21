@@ -139,6 +139,7 @@ Every output target uses a `<kind>:<value>` prefix so CPit knows which virtual d
 | **`btn_to_rel`**             | `EV_REL`           | `to: { btn_to_rel: { out: mouse_rel:REL_WHEEL, step: 1, repeat_ms: 100 } }` (`repeat_ms` optional; repeats while held)          |
 | **`toggle`**                 | `EV_KEY`           | `to: { toggle: { out: key:KEY_N, name: "Night Vision" } }` (flips on rising edge; `name` optional, inherits entry `name`)       |
 | **`pulse`**                  | `EV_KEY`           | `to: { pulse: { out: key:KEY_R, duration_ms: 50 } }` (`duration_ms` default `50`)                                               |
+| **`double_tap`**             | `EV_KEY`           | `to: { double_tap: { out: key:KEY_E, window_ms: 400 } }` (fires on 2nd press within `window_ms`, default `400`; follows the button) |
 | **`multi`**                  | `EV_KEY` (up to 8) | `to: { multi: [key:KEY_LEFTCTRL, key:KEY_R] }` (also accepts `{ outs: [...] }` or `{ targets: [...] }`)                         |
 | **`signal`**                 | Telemetry          | `to: signal:weapons_fire` or `to: { signal: weapons_fire }` (edge-triggered `true`/`false`)                                     |
 | **`chord`**                  | `EV_KEY`           | Requires 2–8 `EV_KEY` inputs in `from: [...]`; `to: { chord: key:KEY_F12 }`                                                     |

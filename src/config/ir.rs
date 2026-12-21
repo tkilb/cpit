@@ -142,6 +142,10 @@ pub enum TranslatorSpec {
         out: OutputTarget,
         duration_ns: u64,
     },
+    DoubleTap {
+        out: OutputTarget,
+        window_ns: u64,
+    },
     Multi {
         targets: Vec<OutputTarget>,
     },

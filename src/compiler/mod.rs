@@ -10,7 +10,7 @@ use crate::translators::axis::{AxisToAxis, AxisToBtn, AxisToRel, AxisToSignal, P
 use crate::translators::button::{BtnToAxis, BtnToBtn, BtnToRel};
 use crate::translators::curve::{CompiledCurve, CurveError};
 use crate::translators::group::{Chord, CombinedAxis, LayerSwitch, Thumbstick, MAX_CHORD_INPUTS};
-use crate::translators::stateful::{Multi, Pulse, Signal, Toggle, MAX_MULTI_TARGETS};
+use crate::translators::stateful::{DoubleTap, Multi, Pulse, Signal, Toggle, MAX_MULTI_TARGETS};
 use crate::translators::Translator;
 use crate::types::{
     AxisCalibration, InputEvent, OutBuf, OutputTarget, StateObserver, TimestampNs,
@@ -999,6 +999,22 @@ fn compile_translator(
             Ok((
                 Translator::Pulse(Pulse::new(*out, *duration_ns)),
                 true,
+                true,
+            ))
+        }
+        TranslatorSpec::DoubleTap { out, window_ns } => {
+            if n != 1 {
+                return Err(CompileError::InvalidInputCount {
+                    translator: "double_tap",
+                    expected: "1",
+                    got: n,
+                });
+            }
+            validate_inputs_ev_type("double_tap", &mapping.inputs, EV_KEY, "button (EV_KEY)")?;
+            validate_output_target("double_tap", *out, EV_KEY, "button/key (EV_KEY)", vdevs)?;
+            Ok((
+                Translator::DoubleTap(DoubleTap::new(*out, *window_ns)),
+                false,
                 true,
             ))
         }

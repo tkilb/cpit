@@ -28,6 +28,7 @@ use crate::types::{
 const NS_PER_MS: u64 = 1_000_000;
 const DEFAULT_TICK_MS: u64 = 8;
 const DEFAULT_PULSE_MS: u64 = 50;
+const DEFAULT_DOUBLE_TAP_WINDOW_MS: u64 = 400;
 
 /// Helper for YAML fields that accept either a single value or a sequence of values.
 #[derive(Debug, Deserialize)]
@@ -289,6 +290,13 @@ struct RawPulse {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct RawDoubleTap {
+    out: String,
+    window_ms: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawCombinedAxis {
     out: String,
     #[serde(default)]
@@ -338,6 +346,7 @@ enum RawTranslator {
     PedalToBtn(RawPedalToBtn),
     Toggle(RawToggle),
     Pulse(RawPulse),
+    DoubleTap(RawDoubleTap),
     Multi(MultiTargets),
     Signal(LayerRef),
     Chord(TargetOrOut),
@@ -1055,6 +1064,22 @@ fn parse_translator(
                         .duration_ms
                         .unwrap_or(DEFAULT_PULSE_MS)
                         .saturating_mul(NS_PER_MS),
+                },
+                false,
+            ))
+        }
+        RawTranslator::DoubleTap(r) => {
+            let out = parse_target_str(ctx, &r.out)?;
+            let window_ms = r.window_ms.unwrap_or(DEFAULT_DOUBLE_TAP_WINDOW_MS);
+            if window_ms == 0 {
+                return Err(ConfigError::Validation(format!(
+                    "{ctx}: double_tap window_ms must be greater than 0"
+                )));
+            }
+            Ok((
+                TranslatorSpec::DoubleTap {
+                    out,
+                    window_ns: window_ms.saturating_mul(NS_PER_MS),
                 },
                 false,
             ))

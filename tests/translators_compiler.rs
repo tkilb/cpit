@@ -11,7 +11,7 @@ use cpit::translators::axis::{AxisToAxis, AxisToBtn, AxisToRel, PedalToBtn, Thre
 use cpit::translators::button::{BtnToAxis, BtnToBtn, BtnToRel};
 use cpit::translators::curve::{apply_deadzone, CompiledCurve, CurveError, CurveSpec};
 use cpit::translators::group::{Chord, CombinedAxis, Thumbstick};
-use cpit::translators::stateful::{Multi, Pulse, Toggle};
+use cpit::translators::stateful::{DoubleTap, Multi, Pulse, Toggle};
 use cpit::types::{
     AxisCalibration, InputEvent, NoopObserver, OutBuf, OutputEvent, OutputTarget, StateEvent,
     StateObserver, VirtualDeviceKind, VirtualDevicesConfig, DEFAULT_AXIS_MAX, DEFAULT_AXIS_MIN,
@@ -371,6 +371,73 @@ fn toggle_pulse_and_multi_with_observer_and_reset() {
             key_target(KEY_W).event(0)
         ]
     );
+}
+
+#[test]
+fn double_tap_requires_second_press_inside_window() {
+    let window = 400_000_000;
+    let mut dt = DoubleTap::new(key_target(KEY_E), window);
+    let mut out = OutBuf::new();
+
+    // A single press (and its release) emits nothing.
+    dt.handle_button(true, 1_000, &mut out);
+    dt.handle_button(false, 50_000_000, &mut out);
+    assert!(out.as_slice().is_empty());
+
+    // Second press inside the window activates; output follows the button.
+    dt.handle_button(true, 100_000_000, &mut out);
+    assert_eq!(out.as_slice(), &[key_target(KEY_E).event(1)]);
+    out.clear();
+    dt.handle_button(true, 150_000_000, &mut out); // repeated level, no new edge
+    assert!(out.as_slice().is_empty());
+    dt.handle_button(false, 200_000_000, &mut out);
+    assert_eq!(out.as_slice(), &[key_target(KEY_E).event(0)]);
+
+    // Sequence is consumed: the next press only re-arms.
+    out.clear();
+    dt.handle_button(true, 250_000_000, &mut out);
+    dt.handle_button(false, 260_000_000, &mut out);
+    assert!(out.as_slice().is_empty());
+
+    // Second press exactly at the window edge still counts.
+    dt.handle_button(true, 250_000_000 + window, &mut out);
+    assert_eq!(out.as_slice(), &[key_target(KEY_E).event(1)]);
+    dt.handle_button(false, 250_000_000 + window + 1, &mut out);
+    out.clear();
+
+    // Second press after the window re-arms instead of firing...
+    dt.handle_button(true, 2_000_000_000, &mut out);
+    dt.handle_button(false, 2_010_000_000, &mut out);
+    dt.handle_button(true, 2_000_000_000 + window + 1, &mut out);
+    dt.handle_button(false, 2_500_000_000, &mut out);
+    assert!(out.as_slice().is_empty());
+    // ...and that late press is itself the new first tap.
+    dt.handle_button(true, 2_600_000_000, &mut out);
+    assert_eq!(out.as_slice(), &[key_target(KEY_E).event(1)]);
+}
+
+#[test]
+fn double_tap_reset_clears_output_and_armed_window() {
+    let mut dt = DoubleTap::new(key_target(KEY_E), 400_000_000);
+    let mut out = OutBuf::new();
+
+    dt.handle_button(true, 0, &mut out);
+    dt.handle_button(false, 10, &mut out);
+    dt.handle_button(true, 20, &mut out);
+    assert_eq!(out.as_slice(), &[key_target(KEY_E).event(1)]);
+
+    out.clear();
+    dt.reset(&mut out);
+    assert_eq!(out.as_slice(), &[key_target(KEY_E).event(0)]);
+
+    // Reset also disarms: the next press is a fresh first tap.
+    out.clear();
+    dt.handle_button(false, 30, &mut out);
+    dt.handle_button(true, 40, &mut out);
+    assert!(out.as_slice().is_empty());
+    dt.reset(&mut out);
+    dt.handle_button(true, 50, &mut out);
+    assert!(out.as_slice().is_empty());
 }
 
 #[test]

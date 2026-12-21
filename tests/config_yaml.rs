@@ -90,6 +90,10 @@ maps:
     from: vkb_stick.BTN_THUMB
     to: { pulse: { out: key:KEY_R, duration_ms: 40 } }
 
+  - name: Guarded Eject
+    from: vkb_stick.BTN_TOP2
+    to: { double_tap: { out: key:KEY_E, window_ms: 350 } }
+
   - name: Sprint Forward
     from: vkb_stick.BTN_TOP
     to: { multi: [key:KEY_LEFTSHIFT, key:KEY_W] }

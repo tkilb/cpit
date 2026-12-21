@@ -133,6 +133,62 @@ impl Pulse {
     }
 }
 
+/// Guarded button: only the second press within `window_ns` of the first activates the output.
+///
+/// The output then follows the physical button (press → `1`, release → `0`).
+/// A lone press, or a second press after the window has elapsed, emits nothing
+/// (the late press simply re-arms a new window). The window is evaluated lazily
+/// against event timestamps, so no timer deadline is required.
+#[derive(Clone, Debug)]
+pub struct DoubleTap {
+    pub out: OutputTarget,
+    pub window_ns: u64,
+    armed_at_ns: Option<TimestampNs>,
+    active: bool,
+    last_in: bool,
+}
+
+impl DoubleTap {
+    pub const fn new(out: OutputTarget, window_ns: u64) -> Self {
+        Self {
+            out,
+            window_ns,
+            armed_at_ns: None,
+            active: false,
+            last_in: false,
+        }
+    }
+
+    #[inline]
+    pub fn handle_button(&mut self, pressed: bool, now_ns: TimestampNs, out: &mut OutBuf) {
+        let rising = pressed && !self.last_in;
+        self.last_in = pressed;
+        if rising {
+            match self.armed_at_ns {
+                Some(first) if now_ns.saturating_sub(first) <= self.window_ns => {
+                    self.armed_at_ns = None;
+                    self.active = true;
+                    out.push(self.out.event(1));
+                }
+                _ => self.armed_at_ns = Some(now_ns),
+            }
+        } else if !pressed && self.active {
+            self.active = false;
+            out.push(self.out.event(0));
+        }
+    }
+
+    #[inline]
+    pub fn reset(&mut self, out: &mut OutBuf) {
+        self.last_in = false;
+        self.armed_at_ns = None;
+        if self.active {
+            self.active = false;
+            out.push(self.out.event(0));
+        }
+    }
+}
+
 /// Maps one physical button input to multiple simultaneous virtual outputs.
 #[derive(Clone, Debug)]
 pub struct Multi {

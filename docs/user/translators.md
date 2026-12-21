@@ -2,7 +2,7 @@
 
 Translators are the building blocks inside a profile's `maps:` list that transform physical inputs (`EV_KEY` buttons or `EV_ABS` axes) into virtual outputs, layer switches, or telemetry signals.
 
-All 16 built-in translators compile into static-dispatch Rust state machines (`enum Translator`) with zero heap allocations on the hot path and automatic output clearing on profile switch, `cpit release`, disconnect, or exit.
+All 17 built-in translators compile into static-dispatch Rust state machines (`enum Translator`) with zero heap allocations on the hot path and automatic output clearing on profile switch, `cpit release`, disconnect, or exit.
 
 > See [YAML Mapping Schema Reference](mapping-schema.md) for output target prefixes (`key:`, `joy_btn:`, `joy_axis:`, etc.) and [Deadzones & Response Curves](deadzones-and-curves.md) for curve tuning guidance.
 
@@ -99,7 +99,24 @@ Emits a timed press-and-release burst on rising edge, driven by monotonic `timer
 
 ---
 
-### 6. `multi`
+### 6. `double_tap`
+Guards a dangerous action behind a deliberate double press. A single press does nothing; the output only activates on the **second** press within `window_ms` of the first, and then follows the physical button (held while held, released on release). A late second press simply starts a new window. Ideal for "nuclear" buttons such as eject or self-destruct so a stray press can't trigger them.
+
+- **Input**: 1 `EV_KEY` (`from:`)
+- **Output**: 1 `EV_KEY`
+- **Options**:
+  - `out`: target `EV_KEY`
+  - `window_ms`: max time between the two presses in milliseconds (default: `400`, must be `> 0`)
+
+```yaml
+- name: Guarded Eject
+  from: vkb_right.BTN_PINKIE
+  to: { double_tap: { out: key:KEY_E, window_ms: 400 } }
+```
+
+---
+
+### 7. `multi`
 Presses and releases up to **8** simultaneous virtual keys/buttons from a single physical button (e.g., `Ctrl+R` or `Alt+F1`).
 
 - **Input**: 1 `EV_KEY` (`from:`)
@@ -114,7 +131,7 @@ Presses and releases up to **8** simultaneous virtual keys/buttons from a single
 
 ---
 
-### 7. `signal`
+### 8. `signal`
 Edge-triggered momentary telemetry signal for companion tools, HUDs, or scripts (`cpit watch --json`). Produces zero virtual `uinput` output and zero hot-path allocations.
 
 - **Input**: 1 `EV_KEY` (`from:`)
@@ -129,7 +146,7 @@ Edge-triggered momentary telemetry signal for companion tools, HUDs, or scripts 
 
 ---
 
-### 8. `chord`
+### 9. `chord`
 Activates only when **all** listed physical buttons (2–8 inputs) are held simultaneously, and releases as soon as any button is let go.
 
 - **Input**: 2–8 `EV_KEY` inputs in `from: [...]`
@@ -144,7 +161,7 @@ Activates only when **all** listed physical buttons (2–8 inputs) are held simu
 
 ---
 
-### 9. `shift` / `layer`
+### 10. `shift` / `layer`
 Hold-to-shift modifier that activates a named profile layer (up to 15 named layers per profile). While held, any `maps:` entries with `layer: <name>` override base-layer bindings on the same inputs—allowing both button remaps and on-the-fly response curve switching. Lower-layer held keys are automatically released on layer enter to prevent stuck keys.
 
 - **Input**: 1 `EV_KEY` (`from:`)
@@ -166,7 +183,7 @@ Hold-to-shift modifier that activates a named profile layer (up to 15 named laye
 
 ## Axis Input Translators (`EV_ABS`)
 
-### 10. `axis_to_axis`
+### 11. `axis_to_axis`
 Maps a single physical analog axis to a virtual absolute axis with optional inversion, inner/outer deadzones, response curve, sensitivity, and output range scaling.
 
 - **Input**: 1 `EV_ABS` (`from:`)
@@ -193,7 +210,7 @@ Maps a single physical analog axis to a virtual absolute axis with optional inve
 
 ---
 
-### 11. `axis_to_btn`
+### 12. `axis_to_btn`
 Fires a virtual key/button when a bipolar axis (`[-1.0, 1.0]`) crosses a threshold in a chosen direction—ideal for mapping a thumbstick to WASD, splitting a 2-way axis into two buttons, or triggering an action past half deflection.
 
 - **Input**: 1 `EV_ABS` (`from:`)
@@ -214,7 +231,7 @@ Fires a virtual key/button when a bipolar axis (`[-1.0, 1.0]`) crosses a thresho
 
 ---
 
-### 12. `axis_to_signal`
+### 13. `axis_to_signal`
 Threshold-triggered telemetry signal (`StateEvent::Signal`) from a bipolar axis—emits `active: true`/`false` when crossing `threshold`, with zero virtual `uinput` output.
 
 - **Input**: 1 `EV_ABS` (`from:`)
@@ -233,7 +250,7 @@ Threshold-triggered telemetry signal (`StateEvent::Signal`) from a bipolar axis�
 
 ---
 
-### 13. `axis_to_rel`
+### 14. `axis_to_rel`
 Converts a physical analog axis deflection into periodic virtual relative events (`EV_REL`) with sub-pixel residual accumulation—ideal for stick-to-mouse look or camera pan.
 
 - **Input**: 1 `EV_ABS` (`from:`)
@@ -255,7 +272,7 @@ Converts a physical analog axis deflection into periodic virtual relative events
 
 ---
 
-### 14. `pedal_to_btn`
+### 15. `pedal_to_btn`
 Converts a unipolar pedal axis (`[0.0, 1.0]`, mapped from normalized `[-1.0, 1.0]`) into a virtual key/button when depressed past `threshold`.
 
 - **Input**: 1 `EV_ABS` (`from:`)
@@ -273,7 +290,7 @@ Converts a unipolar pedal axis (`[0.0, 1.0]`, mapped from normalized `[-1.0, 1.0
 
 ---
 
-### 15. `combined_axis`
+### 16. `combined_axis`
 Merges two unipolar pedals or triggers (`neg:` and `pos:`) into a single centered bipolar axis (`pos - neg` in `[-1.0, 1.0]`)—the go-to translator for turning dual racing/sim pedals into a flight-sim rudder axis.
 
 - **Input**: Paired `neg:` + `pos:` (`EV_ABS`)
@@ -298,7 +315,7 @@ Merges two unipolar pedals or triggers (`neg:` and `pos:`) into a single centere
 
 ---
 
-### 16. `thumbstick`
+### 17. `thumbstick`
 Maps a 2-axis stick (`x:` + `y:`) with a **true circular radial deadzone** and **radial response curve** across `sqrt(x^2 + y^2)`, avoiding the cross-shaped snapping of independent per-axis deadzones.
 
 - **Input**: Paired `x:` + `y:` (`EV_ABS`)
